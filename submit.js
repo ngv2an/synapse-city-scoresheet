@@ -7,7 +7,8 @@
  *
  * ENDPOINT is the single central deployment used by every spreadsheet copy. Each request
  * includes a sheetId, so copied spreadsheets never need their own Apps Script deployment.
- * Fill in ENDPOINT and SHARED_KEY to match apps-script/Code.gs.
+ * Fill in ENDPOINT and SHARED_KEY to match Code.gs in the Leanbot-Team repo,
+ * under SynapseCity/Scoresheet/AppScript/.
  */
 const SheetSubmit = (() => {
   const ENDPOINT = 'https://script.google.com/macros/s/AKfycbyFo41U6Hg2bMGknSf9ZtDqYUa6ARHv5wNGWqcN1k7dweK1Eo_OyMWVlUpAyVeGEyWvkQ/exec';
