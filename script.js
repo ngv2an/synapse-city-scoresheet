@@ -58,14 +58,18 @@ const SynapseScoresheet = (() => {
   const HISTORY_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
   const DEVICE_KEY = 'scoresheet.deviceId';
   const JUDGE_KEY = 'scoresheet.judgeName';
-  const DEFAULT_MISSION_TIME = '2:00.00';
+  // Drafts from version 1 carried a Time and Try the page filled in by itself. Those cannot
+  // be told apart from values a judge typed, so a v1 draft keeps its scores and team but
+  // asks for Time, Try and the team's agreement again.
+  const DRAFT_VERSION = 2;
   // The second line of the tickbox label. "Result Agreed" above it is fixed and lives in
   // index.html; only the team changes, which is why only the team is built here.
   const CONSENT_TEAM_LABEL = 'by Team';
-  // A run is two minutes. The box opens on the limit itself, which is why the two read
-  // alike. The minute cap is separate and larger on purpose: it guards the shape of the
-  // value rather than the rule, and outlives any change to how long a run lasts.
+  // A run is two minutes. There is no default time: the box starts empty and the judge types
+  // every run's time. The minute cap is separate and larger on purpose: it guards the shape
+  // of the value rather than the rule, and outlives any change to how long a run lasts.
   const MISSION_TIME_LIMIT_MS = 120000;
+  const MISSION_TIME_LIMIT_TEXT = '2:00.00';
   const MISSION_TIME_MAX_MINUTES = 59;
   // Always the last team on the list, whatever Config holds. A run under this name is a
   // pipeline check, so it is the one team allowed to submit before Round 1 opens.
@@ -99,10 +103,15 @@ const SynapseScoresheet = (() => {
   const HISTORY_STATUS_LABELS = {
     sending: 'Sending',
     config: 'Config loaded',
-    queued: 'Saved offline',
-    failed: 'Not sent - still on this device',
+    queued: 'Saved offline - waiting to send',
+    failed: 'Not sent',
     demo: 'Demo run - nothing was sent'
   };
+  // The server ran but its reply was lost, so the client cannot confirm the row was written.
+  const HISTORY_UNCONFIRMED_LABEL = 'Sent, no confirmation from server - check the Sheet';
+  const MISSING_PHOTO_REASON = 'Missing photo';
+  // Past this, a Resubmit asks the judge to check the Sheet first.
+  const RESUBMIT_STALE_MS = 60 * 60 * 1000;
 
   const HISTORY_STATUS_CLASSES = {
     sending: ' is-sending',
@@ -152,13 +161,21 @@ const SynapseScoresheet = (() => {
   // { width, height, bytes } for each of the two, measured once when the photo is taken
   let currentPhotoInfo = null;
   let currentPhotoThumbInfo = null;
-  // A run always took at least one attempt, so the buttons start at 1 and so does the
-  // count a fresh sheet carries.
-  const DEFAULT_TRY = 1;
+  // A run always took at least one attempt, so the buttons start at 1.
+  const MIN_TRY = 1;
   const MAX_TRY_BUTTON = 4;
-  // Try: the count the row means, kept in step with the box - typing 1-4 is the same
-  // answer as tapping that button, so it lights up either way.
-  let tryValue = DEFAULT_TRY;
+  // Try: the button count picked for this run, or null when none is. There is no default:
+  // a fresh run, and a box typed into then emptied, both leave it unanswered.
+  let tryValue = null;
+  // The run on the form that has been handed to the send path: its submissionId and the
+  // exact payload. Retry sends this as it is - no new id, no Round re-read from the clock,
+  // no scores re-read from the form. Cleared when the form moves on to another run.
+  let activeRun = null;
+  // Whether flush is already walking the queue, so a second trigger does not start another.
+  let flushing = false;
+  // Last Resubmit outcome per History entry, shown in its details until it is closed.
+  const resubmitNotes = {};
+  let historyOpenId = '';
   // Team options arrive with metadata, so keep the restored value until that list exists.
   let restoredTeam = '';
   // Every team in Config, and - where Config groups them - which judge each one belongs to.
@@ -489,8 +506,18 @@ const SynapseScoresheet = (() => {
     }
   }
 
-  function getHistoryKey() {
-    return HISTORY_KEY_PREFIX + getStorageScope_();
+  /** scope is a Sheet's storage scope; left out, it is the Sheet this page has open. */
+  function getHistoryKey(scope) {
+    return HISTORY_KEY_PREFIX + (scope || getStorageScope_());
+  }
+
+  /**
+   * Whose History a queued run belongs to. The queue is shared by every Sheet on this
+   * device, so a run sent from another Sheet's page still has to land on its own record.
+   * item.sheetId is the same string the page used as that Sheet's scope when it was built.
+   */
+  function historyScopeOf_(item) {
+    return (item && item.sheetId) || getStorageScope_();
   }
 
   function saveDraft() {
@@ -500,7 +527,7 @@ const SynapseScoresheet = (() => {
 
     try {
       localStorage.setItem(getDraftKey(), JSON.stringify({
-        version: 1,
+        version: DRAFT_VERSION,
         level: activeLevel,
         team: selectedTeam || restoredTeam,
         missionTime: timeInput ? timeInput.value : '',
@@ -539,29 +566,32 @@ const SynapseScoresheet = (() => {
 
     restoredTeam = typeof draft.team === 'string' ? draft.team : '';
 
+    // An older draft may hold the Time and Try the page used to fill in by itself, so only
+    // the scores and team above are kept from it. Time, Try and the agreement start empty.
+    if (Number(draft.version) !== DRAFT_VERSION) {
+      setConsent_(false);
+      return;
+    }
+
     const timeInput = document.getElementById('mission-time');
-    if (timeInput) timeInput.value = formatMissionTime(draft.missionTime || DEFAULT_MISSION_TIME);
+    if (timeInput) timeInput.value = formatMissionTime(draft.missionTime || '');
 
-    // A draft written before the buttons started at 1 can hold a 0, which no longer has a
-    // button to restore it to.
     const savedTryValue = Number(draft.tryValue);
-    tryValue = Number.isInteger(savedTryValue)
-      && savedTryValue >= DEFAULT_TRY && savedTryValue <= MAX_TRY_BUTTON
+    tryValue = draft.tryValue !== null && Number.isInteger(savedTryValue)
+      && savedTryValue >= MIN_TRY && savedTryValue <= MAX_TRY_BUTTON
       ? savedTryValue
-      : DEFAULT_TRY;
+      : null;
 
-    // Drafts written before the box replaced the Other button kept the typed count in
-    // tryOther, and only meant it while tryIsOther was set - a leftover there belongs to
-    // a button the judge picked afterwards, so reading it blind would change the count.
-    const legacyTyped = draft.tryIsOther === true ? draft.tryOther : '';
     const tryInput = document.getElementById('try-input');
     if (tryInput) {
-      tryInput.value = String(draft.tryTyped || legacyTyped || '').replace(/\D/g, '').slice(0, 2);
+      tryInput.value = String(draft.tryTyped || '').replace(/\D/g, '').slice(0, 2);
+      // A typed count is the answer whenever the box holds one.
+      if (tryInput.value) syncTryValueFromBox();
     }
-    syncTryValueFromBox();
     // Kept across a reload: the same judge is still on the same run, and asking the team to
     // agree a second time because a tablet went to sleep would teach them to tick blind.
-    setConsent_(draft.consent === true);
+    // Only while Time and Try still hold up - the agreement covers both.
+    setConsent_(draft.consent === true && runValueProblems_().length === 0);
   }
 
   function isMissionDisabled(blockId, missionType) {
@@ -580,20 +610,25 @@ const SynapseScoresheet = (() => {
    * Photos are what fill the storage box, so a full store gives up the oldest one and
    * tries again - a run's scores are worth keeping even when its picture is not.
    */
-  function writeSubmissionHistory_(entries) {
+  function writeSubmissionHistory_(entries, scope) {
     let payload = entries;
 
     for (;;) {
       try {
-        localStorage.setItem(getHistoryKey(), JSON.stringify(payload));
+        localStorage.setItem(getHistoryKey(scope), JSON.stringify(payload));
         return true;
       } catch (err) {
-        // Entries run newest first, so the last one still holding a photo is the oldest.
+        // Entries run newest first, so the last one still holding a photo is the oldest. A
+        // run not yet sent may need its photo for Resubmit, so those give theirs up last.
+        const awaitingSend = (entry) => entry.status === 'failed' || entry.status === 'queued'
+          || entry.status === 'sending';
         let dropIndex = -1;
-        for (let i = payload.length - 1; i >= 0; i -= 1) {
-          if (payload[i] && payload[i].photo) {
-            dropIndex = i;
-            break;
+        for (let pass = 0; pass < 2 && dropIndex < 0; pass += 1) {
+          for (let i = payload.length - 1; i >= 0; i -= 1) {
+            if (payload[i] && payload[i].photo && (pass === 1 || !awaitingSend(payload[i]))) {
+              dropIndex = i;
+              break;
+            }
           }
         }
 
@@ -609,12 +644,12 @@ const SynapseScoresheet = (() => {
   }
 
   /** Reads newest first and permanently removes records older than 24 hours. */
-  function readSubmissionHistory_() {
+  function readSubmissionHistory_(scope) {
     let parsed = [];
     let shouldRewrite = false;
 
     try {
-      const raw = localStorage.getItem(getHistoryKey());
+      const raw = localStorage.getItem(getHistoryKey(scope));
       parsed = raw ? JSON.parse(raw) : [];
     } catch (err) {
       parsed = [];
@@ -631,20 +666,27 @@ const SynapseScoresheet = (() => {
       .filter((entry) => entry && Number(entry.submittedAt) >= cutoff)
       .sort((a, b) => Number(b.submittedAt) - Number(a.submittedAt));
 
-    if (shouldRewrite || fresh.length !== parsed.length) writeSubmissionHistory_(fresh);
+    if (shouldRewrite || fresh.length !== parsed.length) writeSubmissionHistory_(fresh, scope);
     return fresh;
   }
 
-  function createSubmissionHistoryEntry_(submission) {
+  /**
+   * `item` is the exact run handed to the send path. Its submissionId goes on the record
+   * before anything is sent, and the item itself - minus the base64, which is the bulk of
+   * it - is kept as `payload`, so a Resubmit can send this run as it was rather than one
+   * rebuilt from whatever the form or Config say later.
+   */
+  function createSubmissionHistoryEntry_(submission, item) {
     const banner = document.getElementById('competition-banner');
 
     return {
-      version: 1,
+      version: 2,
       id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9),
       submittedAt: Date.now(),
       status: '',
       row: '',
-      submissionId: '',
+      submissionId: item ? item.submissionId : '',
+      payload: item ? Object.assign({}, item, { photoBase64: '' }) : null,
       competition: banner ? banner.textContent.trim() : '',
       competitionDate: competitionInfo.competitionDate || '',
       // The Config this run was entered under. Once that Config is replaced the run stops
@@ -709,7 +751,8 @@ const SynapseScoresheet = (() => {
     const savedEntry = Object.assign({}, entry, {
       status: status,
       row: result && result.row ? result.row : '',
-      submissionId: result && result.submissionId ? result.submissionId : ''
+      // The id was minted before sending; a missing reply must not wipe it.
+      submissionId: result && result.submissionId ? result.submissionId : (entry.submissionId || '')
     });
     const entries = readSubmissionHistory_();
     entries.unshift(savedEntry);
@@ -723,23 +766,38 @@ const SynapseScoresheet = (() => {
    * Moves a run already on the list to what became of it, rather than adding a second row
    * for the same run. The record goes down before the network is touched, so every later
    * outcome - sent, queued, refused - is an edit to a line the judge can already see.
+   *
+   * Found by submissionId, the one key every send path shares. A run whose History record
+   * could not be saved for space simply has nothing to update.
+   *
+   * scope picks whose History: a run flushed from another Sheet's page is still written to
+   * its own Sheet's record. Only the Sheet open here is redrawn.
    */
-  function updateSubmissionHistoryEntry_(id, status, result, timing) {
-    const entries = readSubmissionHistory_();
-    const index = entries.findIndex((item) => item && item.id === id);
-    // Missing only when the first write was refused for space, and that was reported then.
+  function updateHistoryBySubmissionId_(submissionId, patch, timing, scope) {
+    if (!submissionId) return false;
+
+    const entries = readSubmissionHistory_(scope);
+    const index = entries.findIndex((item) => item && item.kind !== 'config'
+      && item.submissionId === submissionId);
     if (index < 0) return false;
 
-    entries[index] = Object.assign({}, entries[index], {
-      status: status,
-      row: result && result.row ? result.row : entries[index].row,
-      submissionId: result && result.submissionId ? result.submissionId : entries[index].submissionId,
-      timing: Object.assign({}, entries[index].timing, timing)
+    const current = entries[index];
+    entries[index] = Object.assign({}, current, patch, {
+      timing: Object.assign({}, current.timing, timing || {})
     });
 
-    const saved = writeSubmissionHistory_(entries);
-    renderSubmissionHistory_();
+    const saved = writeSubmissionHistory_(entries, scope);
+    if (!scope || scope === getStorageScope_()) {
+      renderSubmissionHistory_();
+      refreshOpenHistory_();
+    }
     return saved;
+  }
+
+  function findHistoryBySubmissionId_(submissionId, scope) {
+    if (!submissionId) return null;
+    return readSubmissionHistory_(scope).find((item) => item && item.kind !== 'config'
+      && item.submissionId === submissionId) || null;
   }
 
   function formatHistoryTimestamp_(timestamp) {
@@ -843,7 +901,8 @@ const SynapseScoresheet = (() => {
     const botIds = LEANBOT_LEVELS[level] || [];
     const savedScores = entry.scores && typeof entry.scores === 'object' ? entry.scores : {};
     const savedLeanbots = entry.leanbots && typeof entry.leanbots === 'object' ? entry.leanbots : {};
-    const status = HISTORY_STATUS_LABELS[entry.status] || 'Submitted';
+    const sentStatus = entry.unconfirmed ? HISTORY_UNCONFIRMED_LABEL : 'Submitted';
+    const status = HISTORY_STATUS_LABELS[entry.status] || sentStatus;
     const round = entry.round === '' || entry.round === undefined ? '-' : entry.round;
     // Older records, and any whose photo was dropped to make room, keep the flag but not the copy.
     const photoUrl = getHistoryPhotoUrl_(entry);
@@ -865,6 +924,10 @@ const SynapseScoresheet = (() => {
       ['Total Score', Number.isFinite(Number(entry.totalScore)) ? Number(entry.totalScore) : 0],
       ['Photo', historyPhotoLabel_(entry, photoUrl)]
     ];
+    // Why the last send did not go through, while it still has not.
+    if (entry.error && (entry.status === 'failed' || entry.status === 'queued')) {
+      fields.splice(2, 0, ['Reason', entry.error]);
+    }
 
     // How the run got there. Every step the judge actually waited through, in the order
     // they happen, then what was sent and where it landed. The Logs tab on the Sheet
@@ -918,7 +981,8 @@ const SynapseScoresheet = (() => {
         + '</div>'
       : '';
 
-    return '<div class="history-detail-grid">' + fieldHtml + '</div>'
+    return buildResubmitHtml_(entry)
+      + '<div class="history-detail-grid">' + fieldHtml + '</div>'
       + '<h3>Mission Scores</h3>'
       + '<div class="history-detail-table-wrap"><table class="history-detail-table"><tbody>'
       + blockHtml + leanbotHtml + '</tbody></table></div>'
@@ -938,6 +1002,7 @@ const SynapseScoresheet = (() => {
     }
 
     historyLastFocus = document.activeElement;
+    historyOpenId = id;
     content.innerHTML = buildHistoryDetails_(entry);
     modal.hidden = false;
     document.body.classList.add('history-modal-open');
@@ -946,14 +1011,266 @@ const SynapseScoresheet = (() => {
     if (close) close.focus();
   }
 
+  /** Redraws the open details after the run behind them changed - sent, queued, blocked. */
+  function refreshOpenHistory_() {
+    const modal = document.getElementById('history-modal');
+    const content = document.getElementById('history-detail-content');
+    if (!historyOpenId || !modal || modal.hidden || !content) return;
+
+    const entry = readSubmissionHistory_().find((item) => item.id === historyOpenId);
+    if (!entry) return;
+
+    const hadFocus = content.contains(document.activeElement);
+    content.innerHTML = buildHistoryDetails_(entry);
+    if (hadFocus) {
+      const target = content.querySelector('.btn-resubmit') || document.getElementById('history-close');
+      if (target) target.focus();
+    }
+  }
+
   function closeSubmissionHistory_() {
     const modal = document.getElementById('history-modal');
     if (!modal || modal.hidden) return;
 
     modal.hidden = true;
     document.body.classList.remove('history-modal-open');
+    delete resubmitNotes[historyOpenId];
+    historyOpenId = '';
     if (historyLastFocus && typeof historyLastFocus.focus === 'function') historyLastFocus.focus();
     historyLastFocus = null;
+  }
+
+  /**
+   * A photo the server can use: a Drive URL it will accept as given, or image data it can
+   * store. A photoId alone does not count - it points at a cache entry that may be gone.
+   */
+  function hasUsablePhoto_(item) {
+    if (!item) return false;
+    if (SheetSubmit.hasPhotoUrl(item)) return true;
+    return !!getHistoryPhotoUrl_({ photo: item.photoBase64 });
+  }
+
+  /**
+   * The run as it will be sent. The queue's own copy comes first; only when it has no usable
+   * photo left is the History copy of the same submissionId used to fill one in. photoUrl,
+   * photoId and photoBase64 all travel, and the server takes the cheapest that still works.
+   */
+  function withRecoveredPhoto_(item) {
+    if (hasUsablePhoto_(item)) return item;
+
+    const entry = findHistoryBySubmissionId_(item.submissionId, historyScopeOf_(item));
+    const fromHistory = entry ? getHistoryPhotoUrl_(entry) : '';
+    return fromHistory ? Object.assign({}, item, { photoBase64: fromHistory }) : item;
+  }
+
+  /**
+   * The one path every send of a run takes: first Submit, Retry, flush and Resubmit.
+   *
+   * A run with no usable photo is not sent at all. It is marked failed with the reason, and
+   * its queue item - if it has one - is set aside so flush stops trying it. Nothing on this
+   * page can add a photo to it later; it waits for the organisers.
+   *
+   * Resolves { state: 'done' | 'queued' | 'failed' | 'blocked', data?, error? } and never
+   * rejects. 'queued' means the run is still saved on this device under its id; 'failed'
+   * means it is not, so whatever holds it in memory is the only copy.
+   */
+  async function sendRun_(item) {
+    const id = item.submissionId;
+    const scope = historyScopeOf_(item);
+    const prepared = Object.assign({}, withRecoveredPhoto_(item));
+    delete prepared.blocked;
+
+    if (!hasUsablePhoto_(prepared)) {
+      SheetSubmit.updateItem(id, { blocked: 'missing-photo' });
+      updateHistoryBySubmissionId_(id, { status: 'failed', error: MISSING_PHOTO_REASON }, null, scope);
+      return { state: 'blocked', error: MISSING_PHOTO_REASON };
+    }
+
+    updateHistoryBySubmissionId_(id, { status: 'sending', error: '' }, null, scope);
+    const sentAt = Date.now();
+
+    try {
+      const data = await SheetSubmit.deliver(prepared);
+      const patch = { status: 'submitted', error: '', unconfirmed: !!data.unconfirmed };
+      if (data.row) patch.row = data.row;
+      updateHistoryBySubmissionId_(id, patch, { submitMs: Date.now() - sentAt }, scope);
+      onRunDelivered_(id, data);
+      return { state: 'done', data: data };
+    } catch (err) {
+      const message = err && err.message ? err.message : errorMessageOf_(err);
+      const saved = !!SheetSubmit.getItem(id);
+      updateHistoryBySubmissionId_(id, { status: saved ? 'queued' : 'failed', error: message },
+        { submitMs: Date.now() - sentAt }, scope);
+      return { state: saved ? 'queued' : 'failed', error: message, err: err };
+    }
+  }
+
+  /**
+   * A run that went through from somewhere other than the button - flush, or a Resubmit
+   * from History. The button only follows when that run is still the one on the form: once
+   * the judge has moved to another team or taken the agreement back to edit, the old run's
+   * success belongs to History alone.
+   */
+  function onRunDelivered_(id, data) {
+    if (!activeRun || activeRun.id !== id) return;
+    // Submit and Retry are waiting on this same send and report it themselves.
+    if (submitState !== 'queued' && submitState !== 'retry') return;
+
+    setSubmitStatus(data && data.unconfirmed ? HISTORY_UNCONFIRMED_LABEL + '.' : '',
+      data && data.unconfirmed ? 'warn' : null);
+    finishSubmit_('done');
+  }
+
+  /** What Resubmit would send for this record, or null when it has nothing to offer. */
+  function resubmitSource_(entry) {
+    if (!entry || entry.kind === 'config' || isDemoMode_()) return null;
+    if (entry.status !== 'failed' && entry.status !== 'queued') return null;
+    // Records from before the id was kept: matching them to a queue item would be a guess.
+    if (!entry.submissionId) return null;
+
+    const queued = SheetSubmit.getItem(entry.submissionId);
+    if (queued) return queued;
+
+    const payload = entry.payload;
+    return payload && payload.submissionId === entry.submissionId ? Object.assign({}, payload) : null;
+  }
+
+  function buildResubmitHtml_(entry) {
+    const note = resubmitNotes[entry.id];
+    const noteHtml = note
+      ? '<p class="history-resubmit-note is-' + note.tone + '">' + escapeHtml(note.text) + '</p>'
+      : '';
+
+    const source = resubmitSource_(entry);
+    if (!source) return noteHtml ? '<div class="history-resubmit">' + noteHtml + '</div>' : '';
+
+    if (!hasUsablePhoto_(withRecoveredPhoto_(source))) {
+      return '<div class="history-resubmit"><p class="history-resubmit-note is-error">'
+        + 'Cannot resubmit: ' + MISSING_PHOTO_REASON + '. No photo URL or photo data is left '
+        + 'on this device. This record stays here for the organisers.</p></div>';
+    }
+
+    const sending = SheetSubmit.isInFlight(entry.submissionId);
+    return '<div class="history-resubmit">'
+      + '<button type="button" class="btn-resubmit" data-resubmit-id="' + escapeHtml(entry.id) + '"'
+      + (sending ? ' disabled' : '') + '>' + (sending ? 'Sending …' : 'Resubmit') + '</button>'
+      + noteHtml + '</div>';
+  }
+
+  /**
+   * What the judge should know before sending an old run again. Both checks read this
+   * device's History and clock only - neither can see what is already on the Sheet.
+   */
+  function resubmitWarnings_(entry, now) {
+    if (entry.team === TEST_TEAM) return [];
+
+    const warnings = [];
+    const round = entry.round === '' || entry.round === undefined ? '-' : entry.round;
+
+    const newer = readSubmissionHistory_().find((other) => other && other.kind !== 'config'
+      && other.id !== entry.id
+      && Number(other.submittedAt) > Number(entry.submittedAt)
+      && other.sheetId === entry.sheetId
+      && other.competitionDate === entry.competitionDate
+      && other.level === entry.level
+      && other.team === entry.team
+      && String(other.round) === String(entry.round));
+    if (newer) {
+      warnings.push('This device has a newer run for Team ' + entry.team + ', Round ' + round
+        + ' (' + formatHistoryClock_(newer.submittedAt) + '). Sending this older one may replace '
+        + 'it in Ranking. This only checks this device\'s History, not the Sheet.');
+    }
+
+    const state = resolveRound(now);
+    const expected = parseConfigDate(entry.competitionDate);
+    const late = !state || state.ended || !expected || !isCompetitionDate(now, expected);
+    if (late) {
+      warnings.push('End Time has passed, or today is not the competition date. The Sheet '
+        + 'records when it receives the run, so Ranking may leave this one out. Check the '
+        + 'Sheet first.');
+    } else if (now.getTime() - Number(entry.submittedAt) > RESUBMIT_STALE_MS) {
+      warnings.push('This run was scored over an hour ago. Check the Sheet that it is really '
+        + 'missing before sending it again.');
+    }
+
+    return warnings;
+  }
+
+  async function handleResubmit_(entryId) {
+    const entry = readSubmissionHistory_().find((item) => item.id === entryId);
+    const source = resubmitSource_(entry);
+    if (!source || SheetSubmit.isInFlight(source.submissionId)) return;
+
+    const round = entry.round === '' || entry.round === undefined ? '-' : entry.round;
+    const warnings = resubmitWarnings_(entry, new Date());
+    const message = 'Resubmit this run as it was scored?\n\n'
+      + 'Team: ' + (entry.team || '-') + '\n'
+      + 'Round: ' + round + '\n'
+      + 'Score: ' + (Number(entry.totalScore) || 0) + '\n'
+      + 'Time: ' + (entry.missionTime || '-') + '\n'
+      + 'Try: ' + (entry.tryCount === undefined ? '-' : entry.tryCount)
+      + (warnings.length ? '\n\n' + warnings.map((w) => '⚠ ' + w).join('\n\n') : '');
+    if (!window.confirm(message)) return;
+
+    // A run known only to History goes back onto the sending queue first, so a failure here
+    // is retried automatically once online. It carries photo data only when it has no Drive
+    // URL to use instead. If the queue cannot take it, it is still sent directly.
+    let item = source;
+    if (!SheetSubmit.getItem(source.submissionId)) {
+      const withPhoto = withRecoveredPhoto_(source);
+      if (hasUsablePhoto_(withPhoto)) {
+        item = withPhoto;
+        SheetSubmit.saveItem(item);
+      }
+    }
+
+    resubmitNotes[entryId] = { tone: 'info', text: 'Sending …' };
+    const outcome = await sendRun_(item);
+
+    if (outcome.state === 'done') {
+      resubmitNotes[entryId] = outcome.data && outcome.data.unconfirmed
+        ? { tone: 'warn', text: HISTORY_UNCONFIRMED_LABEL + '.' }
+        : { tone: 'ok', text: 'Resubmitted' + (outcome.data && outcome.data.row
+          ? ' - Sheet row ' + outcome.data.row : '') + '.' };
+    } else if (outcome.state === 'queued') {
+      resubmitNotes[entryId] = { tone: 'warn', text: 'Still not sent: ' + outcome.error
+        + '. It stays saved on this device and will be tried again.' };
+    } else if (outcome.state === 'blocked') {
+      resubmitNotes[entryId] = { tone: 'error', text: 'Cannot resubmit: ' + MISSING_PHOTO_REASON + '.' };
+    } else {
+      // 'failed' from sendRun_ means the queue does not hold it: the History record is still
+      // here, but nothing will send it automatically.
+      resubmitNotes[entryId] = { tone: 'error', text: 'Not sent: ' + outcome.error + '. Not saved '
+        + 'to the sending queue. It will not retry automatically when online. Keep this History '
+        + 'entry and press Resubmit to try again.' };
+    }
+
+    refreshOpenHistory_();
+    renderTeamOptions_();
+  }
+
+  /**
+   * History records left at 'sending' by a tab that closed mid-request. Whatever is still in
+   * the queue is waiting to go; anything else never made it onto this device's queue.
+   */
+  function settleInterruptedRuns_() {
+    if (isDemoMode_()) return;
+
+    const entries = readSubmissionHistory_();
+    let changed = false;
+
+    entries.forEach((entry, index) => {
+      if (!entry || entry.kind === 'config' || entry.status !== 'sending') return;
+
+      const saved = !!entry.submissionId && !!SheetSubmit.getItem(entry.submissionId);
+      entries[index] = Object.assign({}, entry, {
+        status: saved ? 'queued' : 'failed',
+        error: entry.error || 'Interrupted before the server answered'
+      });
+      changed = true;
+    });
+
+    if (changed) writeSubmissionHistory_(entries);
   }
 
   function initScoreState() {
@@ -1330,6 +1647,9 @@ const SynapseScoresheet = (() => {
   }
 
   function missionTimeError_(value) {
+    // No default stands in for an empty box: every run's time is typed by the judge.
+    if (!String(value || '').trim()) return 'Time is required.';
+
     const match = /^(\d{1,2}):(\d{2})\.(\d{2})$/.exec(String(value).trim());
     if (!match) {
       const shape = missionTimeShape_(value);
@@ -1345,7 +1665,7 @@ const SynapseScoresheet = (() => {
 
     const hundredths = Number(match[3]);
     if (minutes * 60000 + seconds * 1000 + hundredths * 10 > MISSION_TIME_LIMIT_MS) {
-      return 'Time cannot pass ' + DEFAULT_MISSION_TIME + '.';
+      return 'Time cannot pass ' + MISSION_TIME_LIMIT_TEXT + '.';
     }
 
     return '';
@@ -1403,6 +1723,53 @@ const SynapseScoresheet = (() => {
     line.hidden = !message;
   }
 
+  /** '' when Try holds an answer, otherwise why it does not. */
+  function tryProblem_() {
+    if (!getTypedTry() && tryValue === null) return 'Try is required.';
+    return getTryCount() === null ? 'Try must be a whole number from 1 to 99.' : '';
+  }
+
+  /** The Try row's red box and its reason, the same pair Time has. */
+  function markTry_(message) {
+    const input = document.getElementById('try-input');
+    if (input) {
+      if (message) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    }
+
+    const line = document.getElementById('try-error');
+    if (line) {
+      line.textContent = message || '';
+      line.hidden = !message;
+    }
+  }
+
+  /**
+   * Time and Try, each of which the judge has to enter for every run. Read by the consent
+   * tickbox - the team agrees to the whole result, so both must be there first - and again
+   * by Submit. With mark set, the fields turn red and say why.
+   */
+  function runValueProblems_(options) {
+    const mark = !!(options && options.mark);
+    const problems = [];
+
+    const timeInput = document.getElementById('mission-time');
+    if (timeInput) {
+      const timeError = mark ? markMissionTime_(timeInput) : missionTimeError_(timeInput.value);
+      if (timeError) problems.push({ message: timeError, focus: timeInput });
+    }
+
+    const tryError = tryProblem_();
+    if (mark) markTry_(tryError);
+    if (tryError) {
+      const typed = getTypedTry();
+      const target = typed ? document.getElementById('try-input') : document.querySelector('.try-btn');
+      problems.push({ message: tryError, focus: target });
+    }
+
+    return problems;
+  }
+
   function formatMissionTime(raw) {
     const digits = String(raw).replace(/[^0-9]/g, '').slice(0, 5);
     if (!digits) return '';
@@ -1439,7 +1806,7 @@ const SynapseScoresheet = (() => {
     if (!typed) return true;
 
     const n = Number(typed);
-    return Number.isInteger(n) && n >= DEFAULT_TRY && n <= MAX_TRY_BUTTON;
+    return Number.isInteger(n) && n >= MIN_TRY && n <= MAX_TRY_BUTTON;
   }
 
   function tryUsesTextInput() {
@@ -1455,13 +1822,17 @@ const SynapseScoresheet = (() => {
     return !!input && document.activeElement === input;
   }
 
-  /** Typing 1-4 is the same answer as tapping that button, so the two never drift apart. */
+  /**
+   * While the box holds anything it is the answer: typing 1-4 is the same as tapping that
+   * button, and a larger count has no button. Emptied, it leaves Try unanswered - the
+   * digits passed through on the way (the 1 of a 12) were never a choice.
+   */
   function syncTryValueFromBox() {
     const typed = getTypedTry();
-    if (typed !== '' && tryMatchesButton()) tryValue = Number(typed);
+    tryValue = typed !== '' && tryMatchesButton() ? Number(typed) : null;
   }
 
-  /** Read at submit time rather than tracked on every keystroke, so there is one truth. */
+  /** Read at submit time rather than tracked on every keystroke. null when unanswered. */
   function getTryCount() {
     const raw = getTypedTry();
     if (!raw) return tryValue;
@@ -1469,18 +1840,20 @@ const SynapseScoresheet = (() => {
 
     // 0 has no button and no meaning now: a run that happened was attempted at least once.
     const typed = Number(raw);
-    return Number.isInteger(typed) && typed >= DEFAULT_TRY && typed <= 99 ? typed : null;
+    return Number.isInteger(typed) && typed >= MIN_TRY && typed <= 99 ? typed : null;
   }
 
   function resetTry() {
-    tryValue = DEFAULT_TRY;
+    tryValue = null;
 
     const input = document.getElementById('try-input');
-    if (input) {
-      input.value = '';
-      input.removeAttribute('aria-invalid');
-    }
+    if (input) input.value = '';
+    markTry_('');
     renderTryButtons();
+  }
+
+  function blockedCount() {
+    return typeof SheetSubmit === 'undefined' ? 0 : SheetSubmit.blocked();
   }
 
   function pendingCount() {
@@ -1517,12 +1890,13 @@ const SynapseScoresheet = (() => {
   }
 
   function resetRunState() {
-    // Reset Time and Try
+    // Time and Try start empty: the next run's values are the judge's to enter.
     const timeInput = document.getElementById('mission-time');
     if (timeInput) {
-      timeInput.value = DEFAULT_MISSION_TIME;
+      timeInput.value = '';
       timeInput.removeAttribute('aria-invalid');
     }
+    showMissionTimeError_('');
     resetTry();
 
     initScoreState();
@@ -1556,7 +1930,10 @@ const SynapseScoresheet = (() => {
     sending: ['Submitting …', ' is-sending'],
     done: ['Submitted', ' is-done'],
     queued: ['Saved Offline', ' is-queued'],
-    failed: ['Failed to Submit', ' is-failed']
+    failed: ['Failed to Submit', ' is-failed'],
+    // Not sent and not saved on this device: the payload is held in memory only, and the
+    // button sends exactly that again.
+    retry: ['Retry', ' is-failed']
   };
 
   // States in which the run itself owns the button. Consent cannot re-open one that is in
@@ -1641,6 +2018,8 @@ const SynapseScoresheet = (() => {
    * only thing left to do with it.
    */
   function finishSubmit_(state) {
+    // 'retry' stays frozen too: Retry sends the payload held for this run, so the form must
+    // keep showing what that payload says. Untick the agreement to edit instead.
     runLocked = state !== 'failed';
     setSubmitButtonState_(state);
     applyFormLocks_();
@@ -1648,6 +2027,8 @@ const SynapseScoresheet = (() => {
 
   /** The way back to a blank run: the freeze lifts and the button forgets the last one. */
   function unlockRun_() {
+    // A request already at the server cannot be called back; only this page lets go of it.
+    activeRun = null;
     runLocked = false;
     setSubmitButtonState_('idle');
     setSubmitStatus('', null);
@@ -2158,8 +2539,12 @@ const SynapseScoresheet = (() => {
   const JUDGE_GATE_SECTIONS = '.run-entry-panel, .table-wrap, .score-action-bar, .submit-section';
   // What a sent run freezes: everything the run consisted of. Team is pointedly not here -
   // picking another one is the way out - and neither is Submit, which reports the outcome.
+  //
+  // The tickbox is held apart in RUN_CONSENT_LOCK so a run waiting on Retry can still be
+  // taken back: unticking there is how a judge drops the held payload and edits the run.
   const RUN_LOCK_SECTIONS =
-    '.entry-row-time, .entry-row-try, .table-wrap, .score-action-bar, .photo-preview-container';
+    '.entry-row-time, .entry-row-try, .table-wrap, #btn-photo, .photo-preview-container';
+  const RUN_CONSENT_LOCK = '.consent-row';
   // What agreeing freezes: the result itself, and nothing else.
   //
   // .score-action-bar is pointedly absent, and that absence is the whole design. It holds
@@ -2187,12 +2572,14 @@ const SynapseScoresheet = (() => {
 
     setSectionLock_(JUDGE_GATE_SECTIONS, 'is-judge-locked', judgeLocked);
     setSectionLock_(RUN_LOCK_SECTIONS, 'is-run-locked', runLocked);
+    setSectionLock_(RUN_CONSENT_LOCK, 'is-run-locked', runLocked && submitState !== 'retry');
     setSectionLock_(CONSENT_LOCK_SECTIONS, 'is-consent-locked', hasConsent_());
 
     // The three selectors overlap on the score tables, and `inert` is one attribute. Read
     // back off the classes so it answers to all three locks rather than to whichever of
     // them happened to be applied last.
-    const all = JUDGE_GATE_SECTIONS + ', ' + RUN_LOCK_SECTIONS + ', ' + CONSENT_LOCK_SECTIONS;
+    const all = JUDGE_GATE_SECTIONS + ', ' + RUN_LOCK_SECTIONS + ', ' + RUN_CONSENT_LOCK
+      + ', ' + CONSENT_LOCK_SECTIONS;
     document.querySelectorAll(all).forEach((el) => {
       const off = el.classList.contains('is-judge-locked')
         || el.classList.contains('is-run-locked')
@@ -2269,29 +2656,16 @@ const SynapseScoresheet = (() => {
       if (!focusTarget) focusTarget = document.getElementById('btn-photo');
     }
 
+    // Checked again here although the tickbox already asked: a gate on one control is a
+    // gate every other path to submit walks past. Nothing is filled in on the judge's behalf.
+    runValueProblems_({ mark: true }).forEach((problem) => {
+      reasons.push(problem.message);
+      if (!focusTarget) focusTarget = problem.focus;
+    });
+
     const timeInput = document.getElementById('mission-time');
-    let missionTime = timeInput ? timeInput.value.trim() : '';
-    if (!missionTime) {
-      missionTime = DEFAULT_MISSION_TIME;
-      if (timeInput) {
-        timeInput.value = DEFAULT_MISSION_TIME;
-        timeInput.removeAttribute('aria-invalid');
-      }
-    }
-
-    const timeError = markMissionTime_(timeInput);
-    if (timeError) {
-      reasons.push(timeError);
-      if (!focusTarget) focusTarget = timeInput;
-    }
-
+    const missionTime = timeInput ? timeInput.value.trim() : '';
     const tryCount = getTryCount();
-    if (tryCount === null) {
-      reasons.push('Try must be a whole number from 1 to 99.');
-      const input = document.getElementById('try-input');
-      if (input) input.setAttribute('aria-invalid', 'true');
-      if (!focusTarget) focusTarget = input;
-    }
 
     return {
       reasons: reasons,
@@ -2315,6 +2689,12 @@ const SynapseScoresheet = (() => {
   async function handleSubmit() {
     const btn = document.getElementById('btn-submit');
     if (!btn) return;
+
+    // Retry is not a new Submit: it resends the held payload and checks nothing again.
+    if (submitState === 'retry') {
+      await retryActiveRun_();
+      return;
+    }
 
     const validation = validateSubmission(new Date());
     if (validation.reasons.length > 0) {
@@ -2361,7 +2741,17 @@ const SynapseScoresheet = (() => {
       // would otherwise have to take delivery of while the judge waits.
       photoBase64: currentPhotoUrl ? '' : currentPhotoDataUrl,
     };
-    const historyEntry = createSubmissionHistoryEntry_(submission);
+
+    // The id is fixed here, once, and every later send of this run - Retry, flush,
+    // Resubmit - carries the same one.
+    const item = Object.assign(
+      { submissionId: SheetSubmit.newId(), userAgent: navigator.userAgent },
+      submission
+    );
+    activeRun = { id: item.submissionId, item: item };
+
+    const historyEntry = createSubmissionHistoryEntry_(submission, item);
+    historyEntry.timing = Object.assign({}, historyEntry.timing, photoWait);
 
     // Demo mode has nowhere to send the run, so history is the whole of the record.
     if (isDemoMode_()) {
@@ -2376,73 +2766,144 @@ const SynapseScoresheet = (() => {
       return;
     }
 
-    const pendingBefore = pendingCount();
-
-    // On this device's list before it goes anywhere. A judge watching the History section
-    // sees the run land the moment they submit, and a tab that dies mid-request still
-    // leaves the record behind - which is the whole reason the list exists.
+    // Saved before it is sent, and each save checked on its own. The queue copy is what
+    // flush can send again if this tab dies or the request fails; the History copy is what
+    // the judge sees, and what Resubmit falls back on. Either can fail for space without
+    // the other - the queue holds the photo data, History a smaller preview.
+    const stored = SheetSubmit.saveItem(item);
     const historySaved = saveSubmissionHistoryEntry_(historyEntry, 'sending', null);
 
     const sentAt = Date.now();
-
     try {
       // Competition and level are read from Config by the server, rather than trusted from
       // values sent by the scoring device.
-      const result = await SheetSubmit.submit(submission);
-      updateSubmissionHistoryEntry_(historyEntry.id, 'submitted', result,
-        Object.assign({ submitMs: Date.now() - sentAt }, photoWait));
-
-      // Nothing to announce on the way out. The button has gone green, and the row number,
-      // the timings, and whether the server saw this as a repeat are all on the History
-      // entry written a moment ago - a line of text under the button only said it twice.
-      //
-      // Unless History is the thing that failed. That is the one case worth interrupting
-      // for, because it is what everything above now points at.
-      setSubmitStatus(
-        historySaved ? '' : 'Sent, but History could not be saved on this device.',
-        historySaved ? null : 'warn'
-      );
-
-      finishSubmit_('done');
-
-    } catch (err) {
-      const pending = pendingCount();
-      if (pending > pendingBefore) {
-        updateSubmissionHistoryEntry_(historyEntry.id, 'queued', null,
-          Object.assign({ submitMs: Date.now() - sentAt }, photoWait));
-        const historyWarning = historySaved ? '' : ' History could not be saved.';
-        setSubmitStatus(
-          'Saved on this device (' + pending + ' waiting), ' + err.message + historyWarning
-            + elapsedNote_(sentAt),
-          'warn'
-        );
-        finishSubmit_('queued');
-      } else {
-        updateSubmissionHistoryEntry_(historyEntry.id, 'failed', null,
-          Object.assign({ submitMs: Date.now() - sentAt }, photoWait));
-        finishSubmit_('failed');
-        setSubmitStatus('Submit failed: ' + err.message + elapsedNote_(sentAt), 'error');
-        showError_('Submitting a run', err);
-      }
-
+      const outcome = await sendRun_(item);
+      reportRunOutcome_(item, outcome, { stored: stored, historySaved: historySaved, sentAt: sentAt });
     } finally {
       // The team just scored now carries the marker, whichever way the run ended up.
       renderTeamOptions_();
     }
   }
 
+  /**
+   * Sends the payload held for the run on the form, exactly as it was first built. Not
+   * validated again and not rebuilt: the Round, scores and id are the ones the team agreed.
+   */
+  async function retryActiveRun_() {
+    if (!activeRun) {
+      unlockRun_();
+      return;
+    }
+
+    const item = activeRun.item;
+    setSubmitButtonState_('sending');
+    applyFormLocks_();
+    setSubmitStatus('', null);
+
+    // The save that failed for space may fit now; if it does, flush can carry it from here.
+    const stored = SheetSubmit.saveItem(item);
+    const historySaved = !!findHistoryBySubmissionId_(item.submissionId, historyScopeOf_(item));
+
+    const sentAt = Date.now();
+    try {
+      const outcome = await sendRun_(item);
+      reportRunOutcome_(item, outcome, { stored: stored, historySaved: historySaved, sentAt: sentAt });
+    } finally {
+      renderTeamOptions_();
+    }
+  }
+
+  /**
+   * The button and the line under it, after Submit or Retry. Only while the run sent is
+   * still the one on the form - a judge who moved to another team mid-request has a new run
+   * there, and the old one's outcome is already on its History record.
+   */
+  function reportRunOutcome_(item, outcome, context) {
+    if (!activeRun || activeRun.id !== item.submissionId) return;
+
+    const historyWarning = context.historySaved ? '' : ' History could not be saved on this device.';
+
+    if (outcome.state === 'done') {
+      // Nothing to announce on a clean send: the button has gone green, and the row number
+      // and timings are on the History entry. Only what is wrong around it is said.
+      const notes = [];
+      if (outcome.data && outcome.data.unconfirmed) notes.push(HISTORY_UNCONFIRMED_LABEL + '.');
+      if (!context.stored) notes.push('This device is out of storage.');
+      if (!context.historySaved) notes.push('History could not be saved on this device.');
+      setSubmitStatus(notes.length ? 'Sent. ' + notes.join(' ') : '', notes.length ? 'warn' : null);
+      finishSubmit_('done');
+      return;
+    }
+
+    if (outcome.state === 'queued') {
+      setSubmitStatus(
+        'Saved on this device (' + pendingCount() + ' waiting), ' + outcome.error + '.'
+          + historyWarning + elapsedNote_(context.sentAt),
+        'warn'
+      );
+      finishSubmit_('queued');
+      return;
+    }
+
+    if (outcome.state === 'blocked') {
+      // Not reachable from the form, which cannot submit without a photo - kept so the
+      // outcome is never left unreported.
+      setSubmitStatus('Not sent: ' + MISSING_PHOTO_REASON + '.', 'error');
+      finishSubmit_('failed');
+      return;
+    }
+
+    // Not sent, and not on the queue either: the payload in memory is the only copy.
+    setSubmitStatus(
+      'Not sent: ' + outcome.error + '. Not saved on this device either - keep this page open '
+        + 'and press Retry.' + elapsedNote_(context.sentAt),
+      'error'
+    );
+    finishSubmit_('retry');
+    showError_('Submitting a run', outcome.err || outcome.error);
+  }
+
+  /**
+   * Sends what is waiting in the queue, one run at a time and each through sendRun_, so it
+   * shares the in-flight guard with Submit and Resubmit. Runs set aside for a missing photo
+   * are skipped - a connection cannot fix those - and counted apart from the ones waiting.
+   */
   async function flushQueue(announceIdle) {
     // The queue belongs to a real Sheet; demo mode never puts anything into it.
-    if (isDemoMode_() || pendingCount() === 0) return;
+    if (isDemoMode_() || flushing) return;
+    if (pendingCount() === 0 && !(announceIdle && blockedCount() > 0)) return;
 
-    const sent = await SheetSubmit.flush();
-    const left = pendingCount();
+    flushing = true;
+    const blockedBefore = blockedCount();
+    let sent = 0;
 
-    if (sent > 0) {
-      setSubmitStatus('Sent ' + sent + ' run(s) saved offline.', 'ok');
-    } else if (left > 0 && announceIdle) {
-      setSubmitStatus(left + ' run(s) waiting for a connection.', 'warn');
+    try {
+      for (const listed of SheetSubmit.sendable()) {
+        // Read again by id: Submit or Resubmit may have sent or changed it since.
+        const item = SheetSubmit.getItem(listed.submissionId);
+        if (!item || item.blocked || SheetSubmit.isInFlight(item.submissionId)) continue;
+
+        const outcome = await sendRun_(item);
+        if (outcome.state === 'done') sent += 1;
+      }
+    } finally {
+      flushing = false;
     }
+
+    const waiting = pendingCount();
+    const blocked = blockedCount();
+    if (sent > 0) renderTeamOptions_();
+    // A run being sent from the button owns the line under it.
+    if (submitState === 'sending') return;
+    if (!(sent > 0 || announceIdle || blocked > blockedBefore)) return;
+
+    const parts = [];
+    if (sent > 0) parts.push('Sent ' + sent + ' run(s) saved offline.');
+    if (waiting > 0) parts.push(waiting + ' run(s) waiting to send.');
+    if (blocked > 0) parts.push(blocked + ' run(s) blocked: ' + MISSING_PHOTO_REASON.toLowerCase() + '.');
+    if (!parts.length) return;
+
+    setSubmitStatus(parts.join(' '), waiting > 0 || blocked > 0 ? 'warn' : 'ok');
   }
 
   function setupEvents() {
@@ -2616,6 +3077,26 @@ const SynapseScoresheet = (() => {
       const consentCheck = document.getElementById('consent-check');
       if (consentCheck) {
         consentCheck.addEventListener('change', () => {
+          if (consentCheck.checked) {
+            // The team agrees to the whole result, Time and Try included, so both have to
+            // be entered before the box can be ticked. Submit checks them again.
+            const problems = runValueProblems_({ mark: true });
+            if (problems.length) {
+              consentCheck.checked = false;
+              setSubmitStatus('Before the team agrees: ' + problems[0].message, 'error');
+              if (problems[0].focus) problems[0].focus.focus();
+            } else {
+              // A reason left from a refused tick or Submit no longer applies.
+              const status = document.getElementById('submit-status');
+              if (status && status.classList.contains('is-error')) setSubmitStatus('', null);
+            }
+          } else if (submitState === 'retry') {
+            // Taking the agreement back is how a judge edits a run that could not be sent:
+            // the held payload is dropped and the run lock lifted, so the next Submit is a
+            // new run with a new id. A request already at the server cannot be recalled.
+            unlockRun_();
+          }
+
           applyConsentLock_();
           saveDraft();
         });
@@ -2633,10 +3114,8 @@ const SynapseScoresheet = (() => {
         const input = document.getElementById('try-input');
         const hadTryError = input && input.getAttribute('aria-invalid') === 'true';
         tryValue = Number(btn.getAttribute('data-try'));
-        if (input) {
-          input.value = '';
-          input.removeAttribute('aria-invalid');
-        }
+        if (input) input.value = '';
+        markTry_('');
         renderTryButtons();
         if (hadTryError) setSubmitStatus('', null);
         saveDraft();
@@ -2651,8 +3130,8 @@ const SynapseScoresheet = (() => {
       tryInput.addEventListener('input', () => {
         const hadTryError = tryInput.getAttribute('aria-invalid') === 'true';
         tryInput.value = tryInput.value.replace(/\D/g, '').slice(0, 2);
-        tryInput.removeAttribute('aria-invalid');
-        // Follow a typed 0-3 with the buttons, so clearing the box lands on that same count.
+        markTry_('');
+        // The box is the answer while it holds anything, and emptying it leaves none.
         syncTryValueFromBox();
         renderTryButtons();
         if (hadTryError) setSubmitStatus('', null);
@@ -2663,16 +3142,14 @@ const SynapseScoresheet = (() => {
     // Mission Time: digits only, the mask puts the separators in.
     const timeInput = document.getElementById('mission-time');
     if (timeInput) {
-      // The default is a starting point, not an answer, so reaching for the field to type
-      // a real time should not mean clearing seven characters by hand first. A time the
-      // judge typed is left alone - only the untouched default steps aside.
-      timeInput.addEventListener('focus', () => {
-        if (timeInput.value === DEFAULT_MISSION_TIME) timeInput.value = '';
-      });
-
-      // Opened and left as it was: the default comes back rather than an empty box.
+      // Nothing is filled in on the way in or out: there is no default time. An empty box
+      // left behind is not flagged here - the tickbox and Submit both ask for it.
       timeInput.addEventListener('blur', () => {
-        if (!timeInput.value.trim()) timeInput.value = DEFAULT_MISSION_TIME;
+        if (!timeInput.value.trim()) {
+          timeInput.removeAttribute('aria-invalid');
+          showMissionTimeError_('');
+          return;
+        }
         // Leaving the field ends the typing, so half a value here is simply a wrong one.
         markMissionTime_(timeInput);
       });
@@ -2716,6 +3193,15 @@ const SynapseScoresheet = (() => {
 
         e.preventDefault();
         openSubmissionHistory_(entry.getAttribute('data-history-id'));
+      });
+    }
+
+    const historyContent = document.getElementById('history-detail-content');
+    if (historyContent) {
+      historyContent.addEventListener('click', (e) => {
+        const button = e.target.closest('[data-resubmit-id]');
+        if (!button || button.disabled) return;
+        handleResubmit_(button.getAttribute('data-resubmit-id'));
       });
     }
 
@@ -2796,6 +3282,7 @@ const SynapseScoresheet = (() => {
     applyConsentLock_();
     renderTable();
     renderTryButtons();
+    settleInterruptedRuns_();
     renderSubmissionHistory_();
     setupEvents();
     loadMetadata();

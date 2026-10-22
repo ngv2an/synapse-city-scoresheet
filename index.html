@@ -67,9 +67,10 @@
         <span class="entry-label entry-label-time" aria-hidden="true">TIME (m:ss.ss)</span>
         <div class="entry-cell">
           <!-- Stays type=text so the mask can hold ':' and '.'; inputmode brings up the
-               numeric keypad, and pattern is what older iOS reads for the same thing. -->
+               numeric keypad, and pattern is what older iOS reads for the same thing.
+               No value: the judge types every run's time, so the box starts empty. -->
           <input type="text" id="mission-time" class="entry-input" inputmode="numeric" pattern="[0-9]*"
-                 value="2:00.00" placeholder="2:00.00" maxlength="7" autocomplete="off"
+                 placeholder="m:ss.ss" maxlength="7" autocomplete="off"
                  aria-label="Time (m:ss.ss)" aria-describedby="mission-time-error">
           <!-- Written by showMissionTimeError_. role=alert so a screen reader is told the
                reason as it appears, rather than the next time it passes through. -->
@@ -80,16 +81,19 @@
       <div class="entry-row entry-row-try">
         <span class="entry-label">Try</span>
         <div class="entry-cell">
+          <!-- No button starts lit: the judge picks the count for every run. -->
           <div class="try-control">
             <div class="try-options" id="try-options" role="group" aria-label="Common try counts">
-              <button type="button" class="try-btn active" data-try="1" aria-pressed="true">1</button>
+              <button type="button" class="try-btn" data-try="1" aria-pressed="false">1</button>
               <button type="button" class="try-btn" data-try="2" aria-pressed="false">2</button>
               <button type="button" class="try-btn" data-try="3" aria-pressed="false">3</button>
               <button type="button" class="try-btn" data-try="4" aria-pressed="false">4</button>
             </div>
             <input type="text" id="try-input" class="try-input" inputmode="numeric" pattern="[0-9]*"
-                   maxlength="2" placeholder="n" aria-label="Try count above 4" autocomplete="off">
+                   maxlength="2" placeholder="n" aria-label="Try count above 4" autocomplete="off"
+                   aria-describedby="try-error">
           </div>
+          <p class="entry-error" id="try-error" role="alert" hidden></p>
         </div>
       </div>
 

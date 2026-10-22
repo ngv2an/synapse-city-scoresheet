@@ -30,29 +30,77 @@ const SheetSubmit = (() => {
     return 'sub-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
 
+  // Same prefix Code.gs checks before it trusts a photoUrl sent by the client.
+  const PHOTO_URL_PREFIX = 'https://drive.google.com/';
+
+  // One promise per submissionId while it is on the wire. Submit, flush and Resubmit all
+  // send through deliver(), so a second caller for the same run waits on the first request
+  // instead of starting another one.
+  const inFlight = new Map();
+
+  function hasPhotoUrl(item) {
+    return !!item && String(item.photoUrl || '').indexOf(PHOTO_URL_PREFIX) === 0;
+  }
+
   function readQueue() {
     try {
       const raw = JSON.parse(localStorage.getItem(QUEUE_KEY));
-      return Array.isArray(raw) ? raw : [];
+      return Array.isArray(raw) ? raw.filter((item) => item && item.submissionId) : [];
     } catch (err) {
       return [];
     }
   }
 
+  /**
+   * 'full' when every item was stored as given, 'lite' when room was made by dropping base64
+   * that an item no longer needs (it already has a Drive URL), false when nothing was
+   * written. A photo another run still depends on is never dropped to make room.
+   */
   function writeQueue(queue) {
     try {
       localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-      return true;
+      return 'full';
     } catch (err) {
-      // localStorage is full, almost always from base64 photos. Drop them, keep the scores.
+      const lighter = queue.map((item) => (
+        item.photoBase64 && hasPhotoUrl(item) ? Object.assign({}, item, { photoBase64: '' }) : item
+      ));
       try {
-        const lighter = queue.map((item) => Object.assign({}, item, { photoBase64: '' }));
         localStorage.setItem(QUEUE_KEY, JSON.stringify(lighter));
-        return true;
+        return 'lite';
       } catch (err2) {
         return false;
       }
     }
+  }
+
+  // Every change below is read, edit by id, write - with no await in between - so two paths
+  // in this tab can never write back a copy of the queue that is missing the other's item.
+
+  /** Adds or replaces the run with this submissionId. Returns what writeQueue returned. */
+  function saveItem(item) {
+    const queue = readQueue().filter((entry) => entry.submissionId !== item.submissionId);
+    queue.push(item);
+    return writeQueue(queue);
+  }
+
+  function getItem(id) {
+    return readQueue().find((entry) => entry.submissionId === id) || null;
+  }
+
+  function updateItem(id, patch) {
+    const queue = readQueue();
+    const index = queue.findIndex((entry) => entry.submissionId === id);
+    if (index < 0) return false;
+
+    queue[index] = Object.assign({}, queue[index], patch);
+    return writeQueue(queue);
+  }
+
+  function removeItem(id) {
+    const queue = readQueue();
+    const kept = queue.filter((entry) => entry.submissionId !== id);
+    if (kept.length === queue.length) return true;
+    return !!writeQueue(kept);
   }
 
   /**
@@ -134,48 +182,39 @@ const SheetSubmit = (() => {
   }
 
   /**
-   * Sends immediately. On a network error the run is queued and the error is rethrown.
-   * submissionId is fixed per run, so any number of retries still produces one row.
+   * The one way a run is sent. The item keeps its submissionId on every attempt, so the
+   * server can answer a repeat from its cache - best effort: that cache can be evicted
+   * early, and it is checked before the lock, so it is not a guarantee against a second row.
+   *
+   * On success the run leaves the queue by id. On failure the queue is left as it is: an
+   * item that was saved stays saved, and one that never was stays only in memory.
+   *
+   * A reply with unconfirmed: true means the server ran doPost but its answer was lost. It
+   * is treated as sent, but nothing here has confirmed that a row was written.
    */
-  async function submit(payload) {
-    if (!isConfigured()) {
-      throw new Error('ENDPOINT is not set in submit.js');
-    }
+  function deliver(item) {
+    if (!isConfigured()) return Promise.reject(new Error('ENDPOINT is not set in submit.js'));
 
-    const item = Object.assign(
-      { submissionId: newId(), userAgent: navigator.userAgent },
-      payload
-    );
+    const id = item.submissionId;
+    if (!id) return Promise.reject(new Error('Run has no submissionId'));
+    if (inFlight.has(id)) return inFlight.get(id);
 
-    try {
-      return await postWithRetry(item);
-    } catch (err) {
-      writeQueue(readQueue().concat([item]));
-      throw err;
-    }
+    const sending = postWithRetry(item)
+      .then((data) => {
+        removeItem(id);
+        return data;
+      })
+      .finally(() => {
+        inFlight.delete(id);
+      });
+
+    inFlight.set(id, sending);
+    return sending;
   }
 
-  /** Pushes whatever is still stuck in the queue. Returns how many went through. */
-  async function flush() {
-    if (!isConfigured()) return 0;
-
-    const queue = readQueue();
-    if (!queue.length) return 0;
-
-    const failed = [];
-    let sent = 0;
-
-    for (const item of queue) {
-      try {
-        await postWithRetry(item);
-        sent += 1;
-      } catch (err) {
-        failed.push(item);
-      }
-    }
-
-    writeQueue(failed);
-    return sent;
+  /** Items flush may try: saved, and not set aside for a missing photo. */
+  function sendable() {
+    return readQueue().filter((item) => !item.blocked);
   }
 
   /**
@@ -215,11 +254,20 @@ const SheetSubmit = (() => {
   }
 
   return {
-    submit,
+    newId,
+    deliver,
+    saveItem,
+    getItem,
+    updateItem,
+    sendable,
+    hasPhotoUrl,
+    isInFlight: (id) => inFlight.has(id),
     uploadPhoto,
-    flush,
     fetchMetadata,
     isConfigured,
-    pending: () => readQueue().length,
+    // Waiting for a connection, and set aside for a missing photo - two different answers
+    // to "why has this not gone", so they are never added together.
+    pending: () => sendable().length,
+    blocked: () => readQueue().filter((item) => item.blocked).length,
   };
 })();

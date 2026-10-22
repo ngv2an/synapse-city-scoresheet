@@ -477,7 +477,8 @@ body {
    "this field", the digits say "this number". */
 /* Time is the one control that answers back, so its cell stacks instead of sitting in a
    row. Every other row in the panel holds a single control and is left as it was. */
-.entry-row-time .entry-cell {
+.entry-row-time .entry-cell,
+.entry-row-try .entry-cell {
   flex-direction: column;
   align-items: stretch;
   justify-content: center;
@@ -1444,6 +1445,57 @@ body.error-modal-open {
   overflow-y: auto;
   padding: 12px;
 }
+
+/* Resubmit sits above the details: on a run that did not go through, it is the one thing
+   left to do with it. */
+.history-resubmit {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.btn-resubmit {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 1px solid #b91c1c;
+  border-radius: 8px;
+  background: #dc2626;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.btn-resubmit:active {
+  background: #b91c1c;
+  transform: scale(0.98);
+}
+
+.btn-resubmit:disabled {
+  border-color: #b45309;
+  background: #d97706;
+  cursor: default;
+  transform: none;
+}
+
+.history-resubmit-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.history-resubmit-note.is-ok { background: #dcfce7; color: #15803d; }
+.history-resubmit-note.is-warn { background: #fef3c7; color: #92400e; }
+.history-resubmit-note.is-error { background: #fee2e2; color: #b91c1c; }
 
 .history-detail-grid {
   display: grid;
