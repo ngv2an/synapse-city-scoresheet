@@ -112,6 +112,10 @@ const SynapseScoresheet = (() => {
   const MISSING_PHOTO_REASON = 'Missing photo';
   // Past this, a Resubmit asks the judge to check the Sheet first.
   const RESUBMIT_STALE_MS = 60 * 60 * 1000;
+  // How long Submit waits for a photo upload still in flight before sending the photo data
+  // with the run instead. With two Submit timeouts after it, the longest wait is about
+  // 15 + 45 + 1 + 45 = 106 s.
+  const PHOTO_WAIT_LIMIT_MS = 15000;
 
   const HISTORY_STATUS_CLASSES = {
     sending: ' is-sending',
@@ -158,6 +162,10 @@ const SynapseScoresheet = (() => {
   let currentPhotoTiming = null;
   // Smaller copy of the same photo, the one that goes into this device's history
   let currentPhotoThumbUrl = '';
+  // Bumped for every photo taken and every photo cleared. Work started for one photo - its
+  // compress, thumbnail and upload - only writes back while the number is still the same, so
+  // a slow upload cannot attach its URL to a retaken photo or to the next team's run.
+  let photoSession = 0;
   // { width, height, bytes } for each of the two, measured once when the photo is taken
   let currentPhotoInfo = null;
   let currentPhotoThumbInfo = null;
@@ -942,6 +950,9 @@ const SynapseScoresheet = (() => {
       ['Photo Upload', formatDuration_(timing.uploadMs)],
       ['Waited For Photo', formatDuration_(timing.waitMs)],
       ['Submit', formatDuration_(timing.submitMs)],
+      // Each request of the last send on its own; Submit above also holds the pause between.
+      ['Submit Requests', Array.isArray(timing.attempts)
+        ? timing.attempts.map(formatDuration_).join(' + ') : ''],
       // What went to the Sheet, which is not the smaller copy shown above it.
       ['Photo Size', formatPhotoInfo_(entry.photoInfo)],
       ['Sheet Row', entry.row],
@@ -1070,11 +1081,15 @@ const SynapseScoresheet = (() => {
    * its queue item - if it has one - is set aside so flush stops trying it. Nothing on this
    * page can add a photo to it later; it waits for the organisers.
    *
-   * Resolves { state: 'done' | 'queued' | 'failed' | 'blocked', data?, error? } and never
-   * rejects. 'queued' means the run is still saved on this device under its id; 'failed'
-   * means it is not, so whatever holds it in memory is the only copy.
+   * Resolves { state: 'done' | 'queued' | 'failed' | 'blocked', data?, error?, reason?,
+   * saved? } and never rejects. 'queued' means the run is saved on this device under its id
+   * and flush will send it again. 'failed' means nothing will send it by itself: either it
+   * is saved but set aside (reason 'timeout' or 'server-error', saved true) and waits for
+   * Resubmit, or it is not saved at all and whatever holds it in memory is the only copy.
+   *
+   * onRetry, if given, is told before the second request of this send.
    */
-  async function sendRun_(item) {
+  async function sendRun_(item, onRetry) {
     const id = item.submissionId;
     const scope = historyScopeOf_(item);
     const prepared = Object.assign({}, withRecoveredPhoto_(item));
@@ -1090,19 +1105,67 @@ const SynapseScoresheet = (() => {
     const sentAt = Date.now();
 
     try {
-      const data = await SheetSubmit.deliver(prepared);
+      const data = await SheetSubmit.deliver(prepared, onRetry);
       const patch = { status: 'submitted', error: '', unconfirmed: !!data.unconfirmed };
       if (data.row) patch.row = data.row;
-      updateHistoryBySubmissionId_(id, patch, { submitMs: Date.now() - sentAt }, scope);
+      // submitMs is the whole send, retry and its pause included; attempts is each request.
+      updateHistoryBySubmissionId_(id, patch,
+        { submitMs: Date.now() - sentAt, attempts: data.attempts || [] }, scope);
       onRunDelivered_(id, data);
       return { state: 'done', data: data };
     } catch (err) {
-      const message = err && err.message ? err.message : errorMessageOf_(err);
-      const saved = !!SheetSubmit.getItem(id);
-      updateHistoryBySubmissionId_(id, { status: saved ? 'queued' : 'failed', error: message },
-        { submitMs: Date.now() - sentAt }, scope);
-      return { state: saved ? 'queued' : 'failed', error: message, err: err };
+      // Judged on this send's own outcome, not on what the queue happens to hold: a flag
+      // that could not be written must not turn a timed-out run back into a queued one.
+      const reason = (err && err.blockReason) || '';
+      const queue = (err && err.queue) || 'none';
+      const state = !reason && queue === 'kept' ? 'queued' : 'failed';
+      const message = sendFailureText_(err);
+      updateHistoryBySubmissionId_(id, { status: state, error: message + queueNoteText_(queue) },
+        { submitMs: Date.now() - sentAt, attempts: (err && err.attempts) || [] }, scope);
+      return {
+        state: state, error: message, err: err, reason: reason, queue: queue,
+        saved: queue === 'kept' || queue === 'flagged'
+      };
     }
+  }
+
+  /** What became of the queue copy, where that changes what the judge can expect. */
+  function queueNoteText_(queue) {
+    if (queue === 'removed') {
+      return '. Removed from the sending queue (device storage full) - it will not be sent '
+        + 'automatically';
+    }
+    if (queue === 'storage-error') {
+      return '. Device storage could not be updated - it may be sent again after a reload';
+    }
+    return '';
+  }
+
+  /** "Not sent: " - except after a timeout, when the server may have recorded the run. */
+  function notSentPrefix_(outcome) {
+    return outcome.reason === 'timeout' ? '' : 'Not sent: ';
+  }
+
+  /** Why a send did not go through, as History and the status line say it. */
+  function sendFailureText_(err) {
+    const message = err && err.message ? err.message : errorMessageOf_(err);
+    if (!err || !err.timedOut) return message;
+
+    // Not "not sent": the server may have recorded the run and only the reply is missing.
+    const seconds = Math.round(SheetSubmit.SUBMIT_TIMEOUT_MS / 1000);
+    return 'No reply after ' + seconds + 's' + (err.attempts && err.attempts.length > 1
+      ? ', retried once' : '') + ' - not confirmed. The server may still have recorded it; '
+      + 'check the Sheet' + (err.kind === 'timeout' ? '' : ' (last try: ' + message + ')');
+  }
+
+  /** The line shown while the second request of a send is about to go. */
+  function retryNoticeText_(info) {
+    const step = '(' + info.attempt + '/' + info.of + ')';
+    if (info.error && info.error.kind === 'timeout') {
+      return 'No reply after ' + Math.round(SheetSubmit.SUBMIT_TIMEOUT_MS / 1000)
+        + 's — retrying ' + step + '…';
+    }
+    return 'Retrying ' + step + '… ' + (info.error ? info.error.message : '');
   }
 
   /**
@@ -1225,7 +1288,10 @@ const SynapseScoresheet = (() => {
     }
 
     resubmitNotes[entryId] = { tone: 'info', text: 'Sending …' };
-    const outcome = await sendRun_(item);
+    const outcome = await sendRun_(item, (info) => {
+      resubmitNotes[entryId] = { tone: 'warn', text: retryNoticeText_(info) };
+      refreshOpenHistory_();
+    });
 
     if (outcome.state === 'done') {
       resubmitNotes[entryId] = outcome.data && outcome.data.unconfirmed
@@ -1237,10 +1303,24 @@ const SynapseScoresheet = (() => {
         + '. It stays saved on this device and will be tried again.' };
     } else if (outcome.state === 'blocked') {
       resubmitNotes[entryId] = { tone: 'error', text: 'Cannot resubmit: ' + MISSING_PHOTO_REASON + '.' };
+    } else if (outcome.saved) {
+      // On the queue but set aside - a timeout or an answer from the server - so nothing
+      // sends it by itself.
+      resubmitNotes[entryId] = { tone: 'error', text: notSentPrefix_(outcome) + outcome.error
+        + '. It will not be sent automatically. Press Resubmit to try again.' };
+    } else if (outcome.queue === 'removed') {
+      // The flag would not fit, so the queue copy went instead. Only History holds it now.
+      resubmitNotes[entryId] = { tone: 'error', text: notSentPrefix_(outcome) + outcome.error
+        + '. Removed from the sending queue because device storage is full - it will not be '
+        + 'sent automatically. Resubmit uses the payload and photo kept in this History entry.' };
+    } else if (outcome.queue === 'storage-error') {
+      resubmitNotes[entryId] = { tone: 'error', text: notSentPrefix_(outcome) + outcome.error
+        + '. Device storage could not be updated, so it may still be sent again after a '
+        + 'reload. Press Resubmit to try again.' };
     } else {
-      // 'failed' from sendRun_ means the queue does not hold it: the History record is still
+      // 'failed' and not saved: the queue does not hold it. The History record is still
       // here, but nothing will send it automatically.
-      resubmitNotes[entryId] = { tone: 'error', text: 'Not sent: ' + outcome.error + '. Not saved '
+      resubmitNotes[entryId] = { tone: 'error', text: notSentPrefix_(outcome) + outcome.error + '. Not saved '
         + 'to the sending queue. It will not retry automatically when online. Keep this History '
         + 'entry and press Resubmit to try again.' };
     }
@@ -1486,6 +1566,7 @@ const SynapseScoresheet = (() => {
     if (previewImg) previewImg.src = '';
     if (container) container.style.display = 'none';
     if (photoInput) photoInput.value = '';
+    photoSession += 1;
     currentPhotoDataUrl = '';
     currentPhotoThumbUrl = '';
     currentPhotoInfo = null;
@@ -1509,18 +1590,22 @@ const SynapseScoresheet = (() => {
    * Never rejects: a failure here just leaves the run carrying the photo itself, which is
    * how it worked before this existed.
    */
-  function startPhotoUpload_(dataUrl) {
+  function startPhotoUpload_(dataUrl, session) {
     if (isDemoMode_()) return null;
 
     const startedAt = Date.now();
     return SheetSubmit.uploadPhoto(getActiveSheetId(), dataUrl)
       .then((stored) => {
+        // Retaken, removed or moved on to another run since: this upload belongs to none
+        // of the photos still on screen.
+        if (session !== photoSession) return;
         currentPhotoId = stored.photoId;
         currentPhotoUrl = stored.photoUrl;
         currentPhotoUploadKb = stored.photoSizeKb;
         if (currentPhotoTiming) currentPhotoTiming.uploadMs = Date.now() - startedAt;
       })
       .catch(() => {
+        if (session !== photoSession) return;
         currentPhotoId = '';
         currentPhotoUrl = '';
         currentPhotoUploadKb = 0;
@@ -2713,10 +2798,22 @@ const SynapseScoresheet = (() => {
     setSubmitStatus('', null);
 
     // Usually finished long ago, while the judge was still scoring; this waits out only
-    // whatever is left of it.
+    // whatever is left of it - and never more than PHOTO_WAIT_LIMIT_MS. An upload that has
+    // not landed by then is left running, and the run carries the photo data itself. If
+    // the slow upload does land, Drive ends up with a spare copy of the photo.
     const photoWaitAt = Date.now();
     const hadPhotoUpload = !!currentPhotoUpload;
-    if (currentPhotoUpload) await currentPhotoUpload;
+    if (currentPhotoUpload) {
+      let waitTimer = null;
+      const landed = await Promise.race([
+        currentPhotoUpload.then(() => true),
+        new Promise((resolve) => { waitTimer = setTimeout(() => resolve(false), PHOTO_WAIT_LIMIT_MS); })
+      ]);
+      clearTimeout(waitTimer);
+      if (!landed) {
+        setSubmitStatus('Photo upload is slow - sending the photo with the run instead.', 'warn');
+      }
+    }
     // Nearly always nothing. A number here means the judge finished scoring before Drive
     // finished storing, which is the one case the pre-upload cannot help with. Left off the
     // record entirely for a run with no photo, where a zero would say nothing.
@@ -2777,7 +2874,7 @@ const SynapseScoresheet = (() => {
     try {
       // Competition and level are read from Config by the server, rather than trusted from
       // values sent by the scoring device.
-      const outcome = await sendRun_(item);
+      const outcome = await sendRun_(item, (info) => announceRetry_(item, info));
       reportRunOutcome_(item, outcome, { stored: stored, historySaved: historySaved, sentAt: sentAt });
     } finally {
       // The team just scored now carries the marker, whichever way the run ended up.
@@ -2806,11 +2903,17 @@ const SynapseScoresheet = (() => {
 
     const sentAt = Date.now();
     try {
-      const outcome = await sendRun_(item);
+      const outcome = await sendRun_(item, (info) => announceRetry_(item, info));
       reportRunOutcome_(item, outcome, { stored: stored, historySaved: historySaved, sentAt: sentAt });
     } finally {
       renderTeamOptions_();
     }
+  }
+
+  /** "No reply after 45s — retrying (2/2)…" under the button, while it is still this run. */
+  function announceRetry_(item, info) {
+    if (!activeRun || activeRun.id !== item.submissionId || submitState !== 'sending') return;
+    setSubmitStatus(retryNoticeText_(info), 'warn');
   }
 
   /**
@@ -2853,9 +2956,47 @@ const SynapseScoresheet = (() => {
       return;
     }
 
+    // Saved, but set aside: a timeout or an answer from the server. Nothing sends it by
+    // itself. Retry here and Resubmit in History both send this same payload and id again.
+    if (outcome.saved) {
+      setSubmitStatus(
+        notSentPrefix_(outcome) + outcome.error + '. It will not be '
+          + 'sent automatically - press Retry, or Resubmit from History.'
+          + elapsedNote_(context.sentAt),
+        'error'
+      );
+      finishSubmit_('retry');
+      return;
+    }
+
+    // The flag would not fit, so the queue copy was taken off instead.
+    if (outcome.queue === 'removed') {
+      setSubmitStatus(
+        notSentPrefix_(outcome) + outcome.error + '. Removed from the sending queue because '
+          + 'device storage is full - it will not be sent automatically. Press Retry, or '
+          + 'Resubmit from History, which uses the payload and photo kept there.'
+          + elapsedNote_(context.sentAt),
+        'error'
+      );
+      finishSubmit_('retry');
+      return;
+    }
+
+    // Neither the flag nor the removal could be written. The payload is held for Retry.
+    if (outcome.queue === 'storage-error') {
+      setSubmitStatus(
+        notSentPrefix_(outcome) + outcome.error + '. Device storage could not be updated, so '
+          + 'it may still be sent again after a reload. Keep this page open and press Retry.'
+          + elapsedNote_(context.sentAt),
+        'error'
+      );
+      finishSubmit_('retry');
+      return;
+    }
+
     // Not sent, and not on the queue either: the payload in memory is the only copy.
     setSubmitStatus(
-      'Not sent: ' + outcome.error + '. Not saved on this device either - keep this page open '
+      notSentPrefix_(outcome) + outcome.error + '. Not saved on this device either - keep this page open '
         + 'and press Retry.' + elapsedNote_(context.sentAt),
       'error'
     );
@@ -2900,7 +3041,9 @@ const SynapseScoresheet = (() => {
     const parts = [];
     if (sent > 0) parts.push('Sent ' + sent + ' run(s) saved offline.');
     if (waiting > 0) parts.push(waiting + ' run(s) waiting to send.');
-    if (blocked > 0) parts.push(blocked + ' run(s) blocked: ' + MISSING_PHOTO_REASON.toLowerCase() + '.');
+    // Several reasons share this count - timeout, server error, missing photo - and each
+    // record in History says which.
+    if (blocked > 0) parts.push(blocked + ' run(s) need Resubmit — see History.');
     if (!parts.length) return;
 
     setSubmitStatus(parts.join(' '), waiting > 0 || blocked > 0 ? 'warn' : 'ok');
@@ -2985,8 +3128,16 @@ const SynapseScoresheet = (() => {
         if (!file) return;
 
         const takenAt = Date.now();
+        photoSession += 1;
+        const session = photoSession;
 
         compressImage(file).then((photo) => {
+          // A newer photo, or a clear, got here first.
+          if (session !== photoSession) return null;
+          // The photo this replaces had its own upload; nothing of it carries over.
+          currentPhotoId = '';
+          currentPhotoUrl = '';
+          currentPhotoUploadKb = 0;
           currentPhotoDataUrl = photo.dataUrl;
           currentPhotoInfo = { width: photo.width, height: photo.height, bytes: photo.bytes };
           currentPhotoTiming = { compressMs: Date.now() - takenAt, uploadMs: 0 };
@@ -2994,7 +3145,7 @@ const SynapseScoresheet = (() => {
           // Here rather than after the upload: the run can carry the photo itself, so what
           // opens Submit is the photo existing, not the Drive file landing.
           setSubmitButtonState_(submitState);
-          currentPhotoUpload = startPhotoUpload_(photo.dataUrl);
+          currentPhotoUpload = startPhotoUpload_(photo.dataUrl, session);
 
           const previewImg = document.getElementById('photo-preview');
           const container = document.getElementById('photo-container');
@@ -3008,10 +3159,12 @@ const SynapseScoresheet = (() => {
           // decode - and a failure here only means history shows no picture.
           return compressImage(photo.dataUrl, HISTORY_PHOTO_MAX_SIZE, HISTORY_PHOTO_QUALITY)
             .then((thumb) => {
+              if (session !== photoSession) return;
               currentPhotoThumbUrl = thumb.dataUrl;
               currentPhotoThumbInfo = { width: thumb.width, height: thumb.height, bytes: thumb.bytes };
             })
             .catch(() => {
+              if (session !== photoSession) return;
               currentPhotoThumbUrl = '';
               currentPhotoThumbInfo = null;
             });
