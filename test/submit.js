@@ -16,15 +16,18 @@
  */
 const SheetSubmit = (() => {
   // TEST page: the backend comes with the link, so one page serves any number of test backends:
-  //   ?endpoint=<Apps Script /exec URL>&key=<that backend's SHARED_KEY>&link=<token>
-  // A backend puts all of it in its SCORESHEET_URL_PREFIX ('…/test/?endpoint=…&key=…&link='), and
-  // every link it makes carries it. Only an Apps Script web app URL is taken; without one (or with
-  // ?link= alone) the page uses DEFAULT_ENDPOINT and DEFAULT_SHARED_KEY below.
+  //   ?endpoint=<deployment ID>&key=<that backend's SHARED_KEY>&link=<token>
+  // The deployment ID is the part of the web app URL between /macros/s/ and /exec; the whole URL
+  // works too. A backend puts all of it in its SCORESHEET_URL_PREFIX ('…/test/?endpoint=…&key=…&link='),
+  // and every link it makes carries it. Only an Apps Script web app is taken: anything else (or
+  // ?link= alone) and the page uses DEFAULT_ENDPOINT and DEFAULT_SHARED_KEY below.
   const DEFAULT_ENDPOINT = 'https://script.google.com/macros/s/AKfycbyejSPMev4C4oUB_rDWabIMHUJRDtFFmS7qhL_PCn0kNOHIE3vA7dT6eOqdgLyTJV9jWw/exec';
   const DEFAULT_SHARED_KEY = 'Vruw_Ye0X4QHSrNPwtE9Ap2VJhGG5AhG';
   const PAGE_PARAMS = new URLSearchParams(typeof window !== 'undefined' && window.location ? window.location.search : '');
-  const ENDPOINT_PATTERN = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
-  const ENDPOINT_FROM_LINK = ENDPOINT_PATTERN.test(PAGE_PARAMS.get('endpoint') || '') ? PAGE_PARAMS.get('endpoint') : '';
+  const ENDPOINT_PATTERN = /^(?:https:\/\/script\.google\.com\/macros\/s\/)?([A-Za-z0-9_-]{20,})(?:\/exec)?$/;
+  const ENDPOINT_MATCH = (PAGE_PARAMS.get('endpoint') || '').trim().match(ENDPOINT_PATTERN);
+  // Either form makes one URL, so a backend keeps one queue whichever way its links name it.
+  const ENDPOINT_FROM_LINK = ENDPOINT_MATCH ? 'https://script.google.com/macros/s/' + ENDPOINT_MATCH[1] + '/exec' : '';
   const ENDPOINT = ENDPOINT_FROM_LINK || DEFAULT_ENDPOINT;
   const SHARED_KEY = (ENDPOINT_FROM_LINK && PAGE_PARAMS.get('key')) || DEFAULT_SHARED_KEY;
   // One queue per backend (backendScope hashes ENDPOINT), apart from every other page on ngv2an.github.io:
