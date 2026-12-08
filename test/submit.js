@@ -15,10 +15,21 @@
  * itself always stay on ENDPOINT.
  */
 const SheetSubmit = (() => {
-  const ENDPOINT = 'PASTE_EXEC_URL_HERE';
-  const SHARED_KEY = 'Vruw_Ye0X4QHSrNPwtE9Ap2VJhGG5AhG';
-  // TEST page (own backend): its own queue and route, apart from any other page on ngv2an.github.io.
-  const QUEUE_KEY = 'scoresheet.test.pendingSubmissions';
+  // TEST page: the backend comes with the link, so one page serves any number of test backends:
+  //   ?endpoint=<Apps Script /exec URL>&key=<that backend's SHARED_KEY>&link=<token>
+  // A backend puts all of it in its SCORESHEET_URL_PREFIX ('…/test/?endpoint=…&key=…&link='), and
+  // every link it makes carries it. Only an Apps Script web app URL is taken; without one (or with
+  // ?link= alone) the page uses DEFAULT_ENDPOINT and DEFAULT_SHARED_KEY below.
+  const DEFAULT_ENDPOINT = 'https://script.google.com/macros/s/AKfycbyejSPMev4C4oUB_rDWabIMHUJRDtFFmS7qhL_PCn0kNOHIE3vA7dT6eOqdgLyTJV9jWw/exec';
+  const DEFAULT_SHARED_KEY = 'Vruw_Ye0X4QHSrNPwtE9Ap2VJhGG5AhG';
+  const PAGE_PARAMS = new URLSearchParams(typeof window !== 'undefined' && window.location ? window.location.search : '');
+  const ENDPOINT_PATTERN = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+  const ENDPOINT_FROM_LINK = ENDPOINT_PATTERN.test(PAGE_PARAMS.get('endpoint') || '') ? PAGE_PARAMS.get('endpoint') : '';
+  const ENDPOINT = ENDPOINT_FROM_LINK || DEFAULT_ENDPOINT;
+  const SHARED_KEY = (ENDPOINT_FROM_LINK && PAGE_PARAMS.get('key')) || DEFAULT_SHARED_KEY;
+  // One queue per backend (backendScope hashes ENDPOINT), apart from every other page on ngv2an.github.io:
+  // a run waiting to be sent is only ever sent to the backend it was scored on.
+  const QUEUE_KEY = 'scoresheet.test.pendingSubmissions.' + backendScope();
   // Which contest backend this page talks to, for the messages a judge sees: 'LIVE' here, 'TEST' on the TEST page
   // copy. Keep it on one line (the TEST page copy swaps it by text).
   const BACKEND_LABEL = 'TEST';
@@ -28,10 +39,11 @@ const SheetSubmit = (() => {
   // test swaps them by text.
   const BACKEND_SUBMIT = 'https://scoresheet.pythaverse.space/v1/submit';
   // The hard kill (rollback L3): false sends every Submit to ENDPOINT, whatever the route says.
-  const BACKEND_ENABLED = true;
+  // Off on the TEST page: the inbox takes LIVE links only, so a test run always goes to its own backend.
+  const BACKEND_ENABLED = false;
   // The route this tablet sends Submit on, 'gas' (ENDPOINT) or 'backend' (BACKEND_SUBMIT).
   // Kept across reloads; Apps Script's Script Property SUBMIT_ROUTE is what sets it.
-  const ROUTE_KEY = 'scoresheet.test.route';
+  const ROUTE_KEY = 'scoresheet.test.route.' + backendScope();
   const ROUTE_TIMEOUT_MS = 5000;
   // Asked again every 5 min, plus or minus a minute so 200 tablets do not ask together.
   const ROUTE_REFRESH_MS = 5 * 60 * 1000;
