@@ -1,0 +1,1664 @@
+* {
+  box-sizing: border-box;
+}
+
+html {
+  width: 100%;
+  max-width: 100%;
+  min-height: 100%;
+  overflow-x: hidden;
+  background: #e7ebef;
+}
+
+body {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  background: #e7ebef;
+  color: #20242a;
+  font-family: Arial, sans-serif;
+  padding: 0 8px 8px 8px;
+}
+
+.scoresheet-app {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100%, 400px);
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.scoresheet-app:not(.is-config-loading) > .config-loading {
+  display: none;
+}
+
+.config-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(231, 235, 239, 0.72);
+  backdrop-filter: blur(1px);
+}
+
+.config-loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+  width: min(100%, 290px);
+  padding: 24px 20px;
+  border: 1px solid #cfd7e2;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #1e40af;
+  font-size: 16px;
+  font-weight: 800;
+  text-align: center;
+  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.22);
+}
+
+.config-loading-spinner {
+  width: 38px;
+  height: 38px;
+  border: 4px solid #dbeafe;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: config-loading-spin 0.8s linear infinite;
+}
+
+@keyframes config-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.config-loading.is-error {
+  color: #dc2626;
+}
+
+.config-loading.is-error .config-loading-card {
+  border-color: #fecaca;
+  color: #dc2626;
+}
+
+.config-loading.is-error .config-loading-spinner {
+  display: none;
+}
+
+/* One compact vertical panel: every requested item owns one full row.
+   The panel itself is the grid, so the label column is sized once from the
+   widest label instead of a fixed width guessed for the longest of them. */
+.entry-panel {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 8px;
+  width: 100%;
+  margin-top: 0;
+  overflow: hidden;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(21, 33, 47, 0.08);
+}
+
+/* The row is a grouping wrapper only: its two cells sit on the panel grid. */
+.entry-row {
+  display: contents;
+}
+
+.entry-label,
+.entry-cell {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  padding-block: 4px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.entry-label {
+  padding-left: 8px;
+}
+
+.entry-cell {
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.entry-cell > * {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.entry-panel > .entry-row:last-child > .entry-label,
+.entry-panel > .entry-row:last-child > .entry-cell {
+  border-bottom: 0;
+}
+
+.entry-label {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.entry-label-time {
+  text-transform: none;
+}
+
+.entry-static-value {
+  min-width: 0;
+  overflow: hidden;
+  color: #1e40af;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.competition-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 16px 12px;
+  overflow: hidden;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  background: #ffffff;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(21, 33, 47, 0.08);
+}
+
+.competition-banner {
+  max-width: 100%;
+  overflow: hidden;
+  color: #1e40af;
+  font-size: 21px;
+  font-weight: 900;
+  line-height: 1.25;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-date {
+  color: #475569;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+}
+
+/* Device clock does not match the competition date. The warning takes the date's place, so
+   the line that would have shown the wrong day says why instead. */
+.meta-date.is-error {
+  padding: 6px 8px;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: clamp(10px, 2.6vw, 12px);
+  line-height: 1.35;
+}
+
+.competition-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  width: 100%;
+}
+
+.competition-meta > :empty {
+  display: none;
+}
+
+.competition-meta > * {
+  justify-self: center;
+  text-align: center;
+}
+
+.meta-round,
+.meta-level {
+  padding: 5px 10px;
+  /* Level carries the same ring in transparent, so the two pills stay the same height. */
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.meta-level {
+  grid-column: 1;
+  text-transform: capitalize;
+}
+
+.meta-round {
+  grid-column: 2;
+  border-color: #93c5fd;
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.meta-round:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.meta-round:active {
+  transform: scale(0.96);
+}
+
+/* Waiting for the first round reads differently from being in one. */
+.meta-round.is-pending {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
+}
+
+.meta-round.is-ended {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.competition-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 8px;
+  width: min(100%, 420px);
+}
+
+.btn-reload-config {
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  white-space: nowrap;
+  border: 1px solid #007bff;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1e40af;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all 0.15s ease;
+}
+
+.btn-reload-config:active {
+  background: #eff6ff;
+  transform: scale(0.97);
+}
+
+.btn-reload-config:disabled {
+  border-color: #cfd7e2;
+  color: #94a3b8;
+  cursor: default;
+  transform: none;
+}
+
+.competition-judge {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2b38;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.competition-judge:focus {
+  outline: none;
+  border-color: #007bff;
+  box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.18);
+}
+
+/* No judge picked yet, where there is more than one to pick from. The teams below belong
+   to whichever judge is chosen, so until one is there is nothing truthful to score against.
+
+   Dimmed and untappable as a block rather than disabled control by control: the submit
+   flow already owns `disabled` on the Submit button, and two owners of one property is how
+   a button ends up stuck off. The matching `inert` attribute stops the keyboard. */
+.is-judge-locked {
+  opacity: 0.4;
+  filter: grayscale(0.45);
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+/* Frozen after Submit: the run is on its way, or already recorded, so what it held must
+   not drift out from under it. Dimmed less than the judge gate on purpose - the judge
+   still reads back the numbers they just sent. */
+/* Agreed reads the same as sent, because it means the same thing to the numbers underneath:
+   settled, still legible, no longer yours to change. */
+.is-run-locked,
+.is-consent-locked {
+  opacity: 0.62;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+/* Time and Try are .entry-row, and .entry-row is display:contents - it generates no box,
+   so there is nothing for opacity to paint. Only pointer-events was getting through, since
+   that one is inherited, which is why those two rows went dead without going grey while the
+   score tables beside them dimmed. Their children do have boxes. */
+.entry-row.is-run-locked > *,
+.entry-row.is-consent-locked > * {
+  opacity: 0.62;
+  transition: opacity 0.15s ease;
+}
+
+.entry-row.is-judge-locked > * {
+  opacity: 0.4;
+  filter: grayscale(0.45);
+}
+
+.judge-gate-hint {
+  width: min(100%, 420px);
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: clamp(10px, 2.6vw, 12px);
+  font-weight: 800;
+  line-height: 1.35;
+  text-align: center;
+}
+
+/* Try: four common one-tap answers, followed by a box for counts above 4. */
+.try-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.try-input {
+  flex: 0 0 46px;
+  width: 46px;
+  min-width: 0;
+  text-align: center;
+}
+
+.try-input.active {
+  border-color: #007bff;
+  background: #007bff;
+  color: #ffffff;
+}
+
+.try-input.active::placeholder {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.try-options {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.try-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 2px;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2b38;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all 0.15s ease;
+}
+
+.try-btn:active {
+  transform: scale(0.95);
+}
+
+.try-btn.active {
+  border-color: #007bff;
+  background: #007bff;
+  color: #ffffff;
+}
+
+.entry-row input,
+.entry-row select {
+  width: 100%;
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2b38;
+  font-family: inherit;
+  /* 16px font-size prevents iOS Safari auto-zoom */
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.entry-row input:focus,
+.entry-row select:focus {
+  outline: none;
+  border-color: #007bff;
+  box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.18);
+}
+
+/* A value the mask accepted and the rules did not: seconds past 59, or a run longer than
+   the two minutes it is allowed. The digits go red too, not just the frame - the frame says
+   "this field", the digits say "this number". */
+/* Time is the one control that answers back, so its cell stacks instead of sitting in a
+   row. Every other row in the panel holds a single control and is left as it was. */
+.entry-row-time .entry-cell,
+.entry-row-try .entry-cell {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+}
+
+/* The reason the box went red, in words. A red border says something is wrong; it does not
+   say what, and on six characters typed under time pressure that is the whole message. */
+.entry-error {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #dc2626;
+}
+
+/* Spelt out because .entry-cell > * makes every child a flex item, and a display set that
+   way is not what `hidden` expects to be overriding. Without it the row keeps an empty
+   line standing by for an error that may never come. */
+.entry-error[hidden] {
+  display: none;
+}
+
+.entry-row input[aria-invalid="true"] {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+  color: #dc2626;
+}
+
+.entry-row input::placeholder {
+  color: #a8b4c2;
+  font-weight: 400;
+}
+
+.entry-score-value {
+  color: #007bff;
+  font-size: 22px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: left;
+}
+
+.device-info {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+  margin-bottom: 6px;
+  font-family: monospace;
+}
+
+/* Submit to Google Sheet */
+.submit-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.btn-submit {
+  flex: 0 0 auto;
+  min-width: 155px;
+  padding: 0 19px;
+  min-height: 43px;
+  border: 1px solid #0056b3;
+  border-radius: 8px;
+  background: #007bff;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 2px 6px rgba(0, 123, 255, 0.3);
+  transition: all 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-submit:active {
+  background: #0069d9;
+  transform: scale(0.95);
+}
+
+.btn-submit:disabled {
+  border-color: #94a3b8;
+  background: #94a3b8;
+  box-shadow: none;
+  cursor: default;
+  transform: none;
+}
+
+/* The button is the whole report on a send now - there is no modal over it any more - so
+   it carries the colour as well as the words.
+
+   These have to sit after :disabled and not before it. Two of the three states disable the
+   button, they match at the same specificity, and at equal specificity the later rule is
+   the one that paints. */
+.btn-submit.is-sending {
+  border-color: #b45309;
+  background: #d97706;
+  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.3);
+}
+
+/* #550 (from the airoc.space copy, Pythaverse2026 #558): the send is a 4-10s Apps Script
+   round-trip (LockService serialises the nine judges), and the button is all that covers
+   it. Amber words alone read as "stuck" to a judge who is waiting, and the reflex is to
+   refresh - which throws away the run in flight. A ring in front of the words, the loading
+   card's spinner shrunk to the line height and borrowing its keyframes, shows the send is
+   still moving. #14: the queued state carries it too. */
+.btn-submit.is-sending::before,
+.btn-submit.is-waiting::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: config-loading-spin 0.8s linear infinite;
+}
+
+.btn-submit.is-done {
+  border-color: #15803d;
+  background: #16a34a;
+  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.3);
+}
+
+.btn-submit.is-queued {
+  border-color: #854d0e;
+  background: #a16207;
+  box-shadow: 0 2px 6px rgba(161, 98, 7, 0.3);
+}
+
+/* Leanbot-Team#14: "Queued, sending…" - the server was busy and this run is waiting its turn
+   on the tablet, sent again by itself. The amber of a send in progress, one shade towards
+   Saved Offline, and the same moving ring: it is still going, nothing to press. */
+.btn-submit.is-waiting {
+  border-color: #92400e;
+  background: #b45309;
+  box-shadow: 0 2px 6px rgba(180, 83, 9, 0.3);
+}
+
+.btn-submit.is-failed {
+  border-color: #b91c1c;
+  background: #dc2626;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.3);
+}
+
+.btn-submit.is-failed:active {
+  background: #b91c1c;
+}
+
+.submit-status {
+  margin: 0;
+  min-height: 17px;
+  padding: 0 2px;
+  color: #64748b;
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.35;
+  text-align: center;
+  width: 100%;
+}
+
+.submit-status.is-ok {
+  color: #15803d;
+}
+
+.submit-status.is-warn {
+  color: #a16207;
+}
+
+.submit-status.is-error {
+  color: #dc2626;
+}
+
+.sheet-link {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  touch-action: manipulation;
+}
+
+.sheet-link:active {
+  background: #dbeafe;
+}
+
+/* Scoresheet Table */
+.table-wrap {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(21, 33, 47, 0.08);
+}
+
+.scoresheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+  table-layout: fixed;
+}
+
+.scoresheet-table th {
+  background: #f1f4f8;
+  color: #1f2b38;
+  padding: 10px 4px;
+  font-size: clamp(11px, 2.8vw, 13px);
+  font-weight: 800;
+  border: 1px solid #cdd5df;
+  line-height: 1.2;
+}
+
+/* 4 Columns tailored to content */
+.scoresheet-table th:nth-child(1) {
+  width: 22%;
+  /* Block / Leanbot */
+}
+
+.scoresheet-table th:nth-child(2) {
+  width: 26%;
+  /* Containment (45) */
+}
+
+.scoresheet-table th:nth-child(3) {
+  width: 30%;
+  /* Neutralization (160) */
+}
+
+.scoresheet-table th:nth-child(4) {
+  width: 22%;
+  /* Analysis (100) / CRL (40) */
+}
+
+.scoresheet-table td {
+  border: 1px solid #cdd5df;
+  padding: 4px 6px;
+  vertical-align: middle;
+  height: 50px;
+}
+
+.leanbot-label-cell {
+  width: 78%;
+}
+
+.leanbot-action-cell {
+  width: 22%;
+}
+
+/* Block cell */
+.block-cell {
+  text-align: center;
+  vertical-align: middle;
+  padding: 4px 6px;
+}
+
+.block-name {
+  display: block;
+  color: #1f2b38;
+  font-size: clamp(12px, 3.2vw, 14px);
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+/* Row Colors matching Synapse City */
+.row-red {
+  background-color: #ffe1df;
+}
+
+.row-yellow1,
+.row-yellow2 {
+  background-color: #fff6bf;
+}
+
+.row-green {
+  background-color: #dff6df;
+}
+
+.row-blue {
+  background-color: #dce7ff;
+}
+
+.row-purple {
+  background-color: #eadfff;
+}
+
+.row-mystery {
+  background-color: #ffffff;
+}
+
+.row-leanbot {
+  background-color: #ffffff;
+}
+
+/* Checkbox Button Cells (Enabled) */
+.check-btn {
+  width: 100%;
+  min-height: 42px;
+  border: 2px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.45);
+  color: #78889b;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  transition: all 0.15s ease;
+}
+
+.row-mystery .check-btn,
+.row-leanbot .check-btn {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #94a3b8;
+}
+
+.check-btn:active {
+  transform: scale(0.93);
+}
+
+.check-btn.checked {
+  background: #007bff !important;
+  border-color: #0056b3 !important;
+  color: #ffffff !important;
+  font-size: 15px;
+  font-weight: 900;
+  box-shadow: 0 2px 6px rgba(0, 123, 255, 0.35);
+}
+
+/* Disabled Cells (Table 1 & Table 2) */
+.mission-cell.cell-disabled,
+.cell-empty {
+  background: repeating-linear-gradient(-45deg,
+      #cbd5e1,
+      #cbd5e1 6px,
+      #e2e8f0 6px,
+      #e2e8f0 12px) !important;
+  cursor: not-allowed;
+  user-select: none;
+}
+
+/* Score cell */
+.row-score {
+  font-size: 15px;
+  font-weight: 900;
+  color: #1f2b38;
+}
+
+/* Clickable cells */
+.cell-clickable {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.block-cell.cell-clickable:active,
+.row-score.cell-clickable:active {
+  opacity: 0.6;
+}
+
+/* Photo action below the scoring tables. */
+/* Consent above the button, so the bar reads top to bottom in the order it happens: agree
+   the result, then photograph and send it. */
+.score-action-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+/* Agree, photograph, send: one panel. The card border is what says these three belong to
+   each other - which matters here more than elsewhere, because the first of them is what
+   turns on the other two. Same chrome as .entry-panel, so the page keeps one card. */
+.run-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(21, 33, 47, 0.08);
+}
+
+/* The photo already sits on a card of its own; inside this one it does not need a second
+   shadow under it as well. */
+.run-actions .photo-card {
+  box-shadow: none;
+}
+
+/* Photo waits on the tickbox above it. Dimmed rather than hidden, so what is waiting and
+   what it is waiting for are both on screen at once. */
+.btn-action:disabled {
+  opacity: 0.45;
+  filter: grayscale(0.4);
+  cursor: not-allowed;
+}
+
+/* The whole row is the label, so the team name is as tappable as the box - on a tablet held
+   at arm's length the box alone is a target worth missing. */
+.consent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Two lines, left-aligned to each other so "by Team A3" sits under the phrase it qualifies
+   rather than under the box. */
+.consent-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  line-height: 1.25;
+}
+
+/* Lighter than the line above, and inheriting its colour so both turn green together when
+   the box is ticked. */
+.consent-team {
+  font-size: 13px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+/* Green, under the row that caused it. The same green the tickbox and a sent run use, so
+   one colour means one thing across the whole panel: settled. */
+.consent-locked {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #166534;
+}
+
+.consent-locked[hidden] {
+  display: none;
+}
+
+.consent-row input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: #16a34a;
+  cursor: pointer;
+}
+
+/* Ticked reads as done rather than as merely different, which is the same green the Submit
+   button turns. */
+.consent-row:has(input:checked) {
+  background: #e6f4ea;
+  color: #166534;
+}
+
+.btn-action {
+  flex: 0 0 auto;
+  min-width: 140px;
+  padding: 0 16px;
+  min-height: 40px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Two lines inside the button, so .btn-action's row direction is overridden here. The task
+   on top, the condition on it below - one thing to do, not two. */
+.btn-photo {
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 16px;
+  max-width: 100%;
+  line-height: 1.25;
+  border: 1px solid #008000;
+  background: #ffffff;
+  color: #004700;
+}
+
+/* Smaller and lighter, and inheriting the colour above so the whole button dims as one when
+   the tickbox has not been ticked. */
+.btn-photo-note {
+  font-size: 11.5px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.btn-photo:active {
+  background: #dcfce7;
+  transform: scale(0.95);
+}
+
+/* Photo Preview Section (Below Tables) */
+.photo-preview-container {
+  width: 100%;
+}
+
+.photo-card {
+  background: #ffffff;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(21, 33, 47, 0.08);
+}
+
+.photo-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.photo-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #1f2b38;
+}
+
+/* Sits right after the title; the auto margin is what keeps the remove button on the edge. */
+.photo-meta {
+  margin-right: auto;
+  margin-left: 8px;
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-remove-photo {
+  background: none;
+  border: none;
+  color: #ef4444;
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: 4px;
+  transition: background 0.15s;
+}
+
+.btn-remove-photo:active {
+  background: #fee2e2;
+}
+
+.photo-img-wrap {
+  padding: 8px;
+  background: #0f172a;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.photo-img-wrap img {
+  max-width: 100%;
+  height: auto;
+  max-height: 380px;
+  border-radius: 4px;
+  display: block;
+  object-fit: contain;
+}
+
+/* Local submission history */
+.history-section {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid #cfd7e2;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(21, 33, 47, 0.08);
+}
+
+.history-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.history-header h2 {
+  margin: 0;
+  color: #1f2b38;
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.history-header span {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.history-empty {
+  margin: 0;
+  padding: 18px 12px;
+  color: #64748b;
+  font-size: 13px;
+  text-align: center;
+}
+
+.history-table-wrap {
+  width: 100%;
+  overflow-x: hidden;
+}
+
+.history-table {
+  width: 100%;
+  max-width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+}
+
+.history-table th,
+.history-table td {
+  padding: 9px 5px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 11.5px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* Small enough that Round and Score still read as one line on a narrow phone. */
+.history-table th {
+  color: #64748b;
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Time, Round and Score hold short fixed-shape values: width:1% + nowrap makes
+   the auto layout shrink them onto their content and hand the slack to Team. */
+.history-table th:first-child,
+.history-table td:first-child,
+.history-table th:nth-child(2),
+.history-table td:nth-child(2),
+.history-table th:nth-child(4),
+.history-table td:nth-child(4) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.history-table th:nth-child(2),
+.history-table td:nth-child(2) {
+  text-align: center;
+}
+
+/* Score is a number: right-aligned so the digits line up down the column. */
+.history-table th:nth-child(4),
+.history-table td:nth-child(4) {
+  text-align: right;
+}
+
+.history-table td:nth-child(4) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Team is the only column allowed to grow, so it takes whatever is left. */
+.history-table th:nth-child(3),
+.history-table td:nth-child(3) {
+  width: auto;
+}
+
+/* Status holds one glyph, so it shrinks onto the header word the same way. */
+.history-table th:nth-child(5),
+.history-table td:nth-child(5) {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.history-status {
+  display: inline-block;
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.history-status.is-submitted { color: #15803d; }
+.history-status.is-queued { color: #b45309; }
+.history-status.is-failed { color: #b91c1c; }
+.history-status.is-demo { color: #64748b; }
+
+/* Sending is the loading card's ring, shrunk to sit on a table row and borrowing the
+   same keyframes rather than declaring a second identical rotation. */
+.history-status.is-sending {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #c7d2fe;
+  border-top-color: #4338ca;
+  border-radius: 50%;
+  animation: config-loading-spin 0.8s linear infinite;
+  vertical-align: -1px;
+}
+
+.history-entry {
+  color: #1f2b38;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.history-entry:last-child td {
+  border-bottom: 0;
+}
+
+.history-entry:hover,
+.history-entry:focus {
+  outline: none;
+  background: #eff6ff;
+}
+
+.history-entry.is-queued {
+  background: #fffbeb;
+}
+
+/* Demo run: kept on this device, never sent anywhere. */
+.history-entry.is-demo {
+  background: #f1f5f9;
+}
+
+/* Still in flight: the row is already the record, the outcome is not in yet. */
+.history-entry.is-sending {
+  background: #e0e7ff;
+}
+
+/* Refused outright. The run is on this device and nowhere else. */
+.history-entry.is-failed {
+  background: #fee2e2;
+}
+
+/* Config load: filed with the runs but not one of them. */
+.history-entry.is-config {
+  background: #f8fafc;
+}
+
+.history-status.is-config { color: #64748b; }
+
+body.history-modal-open,
+body.timetable-modal-open,
+body.error-modal-open {
+  overflow: hidden;
+}
+
+/* Above the other dialogs: a fault can happen while one of them is open. */
+.error-modal {
+  z-index: 1100;
+}
+
+.error-dialog {
+  width: min(100%, 560px);
+}
+
+/* min-height:0 so a long stack scrolls inside the dialog instead of being clipped
+   by the flex column's automatic minimum size on older WebKit. */
+.error-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.error-detail {
+  margin: 0;
+  padding: 10px;
+  overflow-x: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: #1f2b38;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  /* Selectable and wrapped, so it can be copied by hand when Copy is blocked. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.error-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 12px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.btn-error-copy {
+  min-height: 38px;
+  padding: 0 18px;
+  border: 1px solid #007bff;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1e40af;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.btn-error-copy:active {
+  background: #eff6ff;
+  transform: scale(0.97);
+}
+
+.history-modal[hidden] {
+  display: none;
+}
+
+.history-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.7);
+}
+
+.history-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 520px);
+  max-height: min(88vh, 760px);
+  overflow: hidden;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.3);
+}
+
+.history-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.history-dialog-header h2 {
+  margin: 0;
+  color: #1f2b38;
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.history-close {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.history-close:active {
+  background: #e2e8f0;
+}
+
+.timetable-dialog {
+  width: min(100%, 340px);
+}
+
+.timetable-dialog .history-dialog-header h2 {
+  /* Balances the 36px close button and its 12px gap, so the title sits in the middle. */
+  flex: 1;
+  margin-left: 48px;
+  text-align: center;
+}
+
+.timetable-content {
+  padding: 12px;
+}
+
+.timetable-date {
+  margin: 0 0 10px;
+  color: #1f2b38;
+  font-size: 15px;
+  font-weight: 900;
+  text-align: center;
+}
+
+.timetable-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.timetable-table th,
+.timetable-table td {
+  width: 50%;
+  padding: 11px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.timetable-table tr:last-child th,
+.timetable-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.timetable-table th {
+  color: #64748b;
+  font-weight: 800;
+  text-align: left;
+}
+
+.timetable-table td {
+  color: #1e40af;
+  font-weight: 900;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Where the clock stands, and where each milestone stands relative to it. */
+.timetable-row.is-upcoming th,
+.timetable-row.is-upcoming td {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.timetable-row.is-active th,
+.timetable-row.is-active td {
+  background: #eff6ff;
+  color: #1e40af;
+}
+
+.timetable-row.is-done th,
+.timetable-row.is-done td {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.timetable-row.is-now th,
+.timetable-row.is-now td {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.history-detail-content {
+  overflow-y: auto;
+  padding: 12px;
+}
+
+/* Resubmit sits above the details: on a run that did not go through, it is the one thing
+   left to do with it. */
+.history-resubmit {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.btn-resubmit {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 1px solid #b91c1c;
+  border-radius: 8px;
+  background: #dc2626;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.btn-resubmit:active {
+  background: #b91c1c;
+  transform: scale(0.98);
+}
+
+.btn-resubmit:disabled {
+  border-color: #b45309;
+  background: #d97706;
+  cursor: default;
+  transform: none;
+}
+
+.history-resubmit-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.history-resubmit-note.is-ok { background: #dcfce7; color: #15803d; }
+.history-resubmit-note.is-warn { background: #fef3c7; color: #92400e; }
+.history-resubmit-note.is-error { background: #fee2e2; color: #b91c1c; }
+
+.history-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.history-detail-field {
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+}
+
+.history-detail-field span,
+.history-detail-field strong {
+  display: block;
+}
+
+.history-detail-field span {
+  margin-bottom: 3px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.history-detail-field strong {
+  color: #1f2b38;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.history-detail-content h3 {
+  margin: 16px 0 7px;
+  color: #1f2b38;
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.history-detail-table-wrap {
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+}
+
+.history-detail-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.history-detail-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  color: #1f2b38;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.history-detail-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.history-detail-table td:last-child {
+  color: #1e40af;
+  text-align: right;
+  /* A Submission ID is one long run of characters with nothing to break at, so say it may
+     break anywhere rather than let it push the dialog sideways. */
+  overflow-wrap: anywhere;
+}
+
+/* The stored copy is only 640px wide, so let it fill the dialog rather than upscale past it. */
+.history-detail-photo {
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f1f5f9;
+}
+
+.history-detail-photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.history-detail-photo-meta {
+  margin: 0;
+  padding: 6px 9px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Footer with Synapse City Logo */
+.app-footer {
+  text-align: center;
+  padding: 12px 0 8px 0;
+}
+
+.app-footer img {
+  max-width: 100%;
+  height: auto;
+  max-height: 44px;
+  display: block;
+  margin: 0 auto 10px auto;
+}
+
+@media (max-width: 420px) {
+  .entry-panel {
+    column-gap: 6px;
+  }
+
+  .entry-label {
+    padding-left: 7px;
+    font-size: 10px;
+  }
+
+  .entry-cell {
+    padding-right: 7px;
+  }
+
+  .try-control {
+    gap: 6px;
+  }
+
+  .try-input {
+    flex: 0 0 40px;
+    width: 40px;
+  }
+
+  .history-detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
