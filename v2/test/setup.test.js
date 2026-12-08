@@ -12,7 +12,7 @@ let passed = 0;
 const ok = (name) => { passed += 1; console.log('ok  ' + name); };
 const URL_ = 'https://script.google.com/macros/s/AKfyTESTDEPLOYMENTxxxxxxxx/exec';
 
-function world() {
+function world(editSetup) {
   const google = createGoogle();
   const be = vm.createContext(google.globals());
   vm.runInContext(backendSource().replace("const SETUP_KEY = 'FILL_FROM_VAULT';", "const SETUP_KEY = 'setup-key-test';")
@@ -33,7 +33,7 @@ function world() {
     .replace("const BACKEND_KEY = 'FILL_SHARED_KEY';", "const BACKEND_KEY = 'shared-key-test';")
     .replace("'https://script.google.com/macros/s/FILL_DEPLOYMENT_ID/exec'", "'" + URL_ + "'");
   const sc = vm.createContext(google.globals());
-  vm.runInContext(setupSource + '\n;this.S = { runSetup, initContestSetup, onEdit };', sc);
+  vm.runInContext((editSetup ? editSetup(setupSource) : setupSource) + '\n;this.S = { runSetup, initContestSetup, onEdit };', sc);
   return { google, B: be.B, S: sc.S };
 }
 
@@ -117,6 +117,8 @@ assert.ok(/^Generated .* Valid on /.test(status(s.tab, 19)));
 const record = JSON.parse(s.setup.getDeveloperMetadata()[0].getValue());
 assert.equal(s.setup.getDeveloperMetadata()[0].getVisibility(), 'DOCUMENT');
 assert.deepStrictEqual([record.name, record.date, record.round1, record.teamListId], ['Synapse Cup', TODAY, '00:00:00', listId]);
+assert.deepStrictEqual(record.teams, { Explorer: 'A1 B01', Creator: 'A2', Innovator: '', Master: 'AA3' },
+  'the checked list, each Category\'s Team IDs as written');
 const explorerId = record.categories.Explorer;
 const scores = w.google.tab(explorerId, 'Scores - Explorer');
 assert.equal(scores.getRange(2, 5).getValue(), 'Submission Rehearsal');
@@ -179,5 +181,55 @@ w.google.allow('backend', s.id);
 w.S.runSetup();
 assert.ok(/^SETUP successful/.test(summary(s.tab)));
 ok('bound for good: a moved Setup, a trashed Category file, a backend without access are refused, then recover');
+
+// 8. A typo in the Team ID List during the contest: scoring goes on, cache or not; SETUP
+// refuses the list and keeps the link and the record it had.
+const submit = (team, level) => JSON.parse(w.google.as('backend', () => w.B.doPost({ postData: { contents: JSON.stringify({
+  key: 'shared-key-test', link: token, submissionId: 'run-' + Math.random(), deviceId: 'd1', judge: 'Track A', team, level,
+  round: 1, totalScore: 40, missionTime: '1:02.50', tryCount: 2, scores: {}, userAgent: 'test' }) } }).text));
+const recorded = s.setup.getDeveloperMetadata()[0].getValue();
+list.getRange(1, 1, 1, 2).setValues([['TEAM', 'CATEGORY']]);
+list.getRange(2, 1, 1, 2).setValues([['a1', 'Explorr']]);
+Object.keys(w.google.cacheStore).forEach((k) => delete w.google.cacheStore[k]);
+got = JSON.parse(w.google.as('backend', () => w.B.doGet({ parameter: { link: token } }).text));
+assert.equal(got.ok, true, got.error);
+assert.equal(submit('A1', 'explorer').ok, true, 'A1 is still an Explorer team');
+w.S.runSetup();
+assert.ok(/Row 1 must have exactly these columns/.test(status(s.tab, 11)), status(s.tab, 11));
+assert.equal(s.setup.getDeveloperMetadata()[0].getValue(), recorded, 'the record is kept');
+assert.equal(String(s.tab.getRange(20, 2).getValue()), link, 'and the link');
+assert.equal(submit('A1', 'explorer').ok, true);
+list.getRange(1, 1, 1, 2).setValues([['TEAM ID', 'CATEGORY']]);
+list.getRange(2, 1, 1, 2).setValues([['A1', 'Explorer']]);
+w.S.runSetup();
+assert.ok(/^SETUP successful/.test(summary(s.tab)), summary(s.tab));
+ok('a typo in the Team ID List: Config and Submit go on after the cache expires; SETUP refuses it, record and link kept');
+
+// 9. The backend cannot open the Team ID List: Config still reads, Result cannot; SETUP says so.
+w.google.deny('backend', listId);
+w.S.runSetup();
+assert.ok(/SETUP not complete/.test(summary(s.tab)), summary(s.tab));
+assert.ok(/cannot open the Team ID List.*Share the Contest Folder with/.test(status(s.tab, 12)), status(s.tab, 12));
+w.google.allow('backend', listId);
+w.S.runSetup();
+assert.ok(/^SETUP successful/.test(summary(s.tab)), summary(s.tab));
+ok('a backend that cannot open the Team ID List: SETUP not complete, with the sharing hint on the Category');
+
+// 10. A record over RECORD_LIMIT is refused in words, before anything is recorded.
+{
+  const small = world((src) => src.replace('const RECORD_LIMIT = 25000;', 'const RECORD_LIMIT = 300;'));
+  const f = small.google.folder('Big').id;
+  const big = copyTemplate(small, f);
+  small.google.items[f].access = { FILL_BACKEND_ACCOUNT: 'EDIT' };
+  small.S.runSetup();
+  const bigList = small.google.tab(named(small.google, f, 'Team ID List')[0].id);
+  TEAMS.forEach((row, i) => bigList.getRange(2 + i, 1, 1, 8).setValues([row]));
+  small.S.runSetup();
+  assert.ok(/Too many teams for one contest: 4 teams need \d+ characters, and the limit is 300/.test(status(big.tab, 11)),
+    status(big.tab, 11));
+  assert.equal(big.setup.getDeveloperMetadata().length, 0, 'nothing recorded');
+  assert.equal(big.tab.getRange(20, 2).getValue(), '', 'no link');
+}
+ok('a team list too long for the record is refused in words, nothing recorded');
 
 console.log(passed + ' groups passed');

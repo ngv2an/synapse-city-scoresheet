@@ -63,8 +63,11 @@ Rules:
 
 - **One folder, one contest.** SETUP refuses a folder that already holds other spreadsheets,
   and a Setup moved out of its folder. For a new contest, make a new copy into a new folder.
-- **After any edit** to the Setup or the Team ID List, press SETUP so the backend reads it.
-  Don't edit them while runs are being scored.
+- **An edit counts only after SETUP.** SETUP records a checked copy of the Team ID List with
+  the contest, and scoring uses only that copy. A team added, moved or mistyped in the Team ID
+  List or the Setup tab changes nothing until SETUP accepts it, and a list SETUP refuses
+  leaves the contest running as before. Only Result reads the list directly, for STATE..STU3,
+  the next time Ranking is rebuilt.
 - **For a contest of several days**, change the Competition Date each morning, press SETUP,
   and hand out the new link. Yesterday's link stops working.
 

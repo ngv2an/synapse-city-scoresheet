@@ -75,8 +75,12 @@ const SheetSubmit = (() => {
       + 'Contest Setup file, for today.' };
   }
 
+  // A link that lost its endpoint or key (cut short when copied): Config would load, and
+  // every Submit would then be refused.
+  const NOT_CONFIGURED = 'This link is incomplete. Use the scoring link from the Contest Setup file.';
+
   function isConfigured() {
-    return ENDPOINT.indexOf('https://script.google.com/') === 0;
+    return ENDPOINT.indexOf('https://script.google.com/') === 0 && !!SHARED_KEY;
   }
 
   // crypto.randomUUID only exists in a secure context; the id still has to be stable.
@@ -372,7 +376,7 @@ const SheetSubmit = (() => {
    * stays, flagged per blockReasonFor.
    */
   function deliver(item, onRetry) {
-    if (!isConfigured()) return Promise.reject(new Error('This page was opened without a backend (endpoint) in its link.'));
+    if (!isConfigured()) return Promise.reject(new Error(NOT_CONFIGURED));
     const id = item.submissionId;
     if (!id) return Promise.reject(new Error('Run has no submissionId'));
     if (inFlight.has(id)) return inFlight.get(id);
@@ -405,7 +409,7 @@ const SheetSubmit = (() => {
    * `level` (the Category on screen) is only for the backend's log.
    */
   async function uploadPhoto(sheetId, photoBase64, level) {
-    if (!isConfigured()) throw new Error('This page was opened without a backend (endpoint) in its link.');
+    if (!isConfigured()) throw new Error(NOT_CONFIGURED);
     const photoId = newId();
     const data = await postWithRetry({
       action: 'photo',
@@ -423,7 +427,7 @@ const SheetSubmit = (() => {
 
   /** Config for the link's contest: its schedule and its Tracks. */
   async function fetchMetadata(sheetId) {
-    if (!isConfigured()) return { ok: false, error: 'This page was opened without a backend (endpoint) in its link.' };
+    if (!isConfigured()) return { ok: false, error: NOT_CONFIGURED };
     const query = sheetId ? `?sheetId=${encodeURIComponent(sheetId)}` : '';
     const res = await fetch(ENDPOINT + query);
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -444,6 +448,7 @@ const SheetSubmit = (() => {
     uploadPhoto,
     fetchMetadata,
     isConfigured,
+    NOT_CONFIGURED,
     backendScope,
     configCacheKey,
     configRefusal,

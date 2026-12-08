@@ -203,6 +203,9 @@ const SynapseScoresheet = (() => {
   // Config's Tracks: [{ track: 'Track A', teams: [{ team: 'A1', level: 'explorer' }, ...] }, ...].
   // A Track may mix Categories; each team's own Category decides its score table.
   let tracks = [];
+  // The Track on screen, as last settled by Config or by a confirmed pick: where a cancelled
+  // switch goes back to.
+  let activeTrack = '';
   // How many Tracks Config offers, which is what decides whether there is a choice to make.
   let judgeCount = 0;
   // A run that has been sent, or is on its way. Its numbers are frozen until another team
@@ -2045,7 +2048,8 @@ const SynapseScoresheet = (() => {
   /** Anything entered on this run that a switch of score table would throw away. */
   function runHasData_() {
     const timeInput = document.getElementById('mission-time');
-    return getTotalScore() > 0 || !!(timeInput && timeInput.value.trim()) || tryValue !== null || hasPhoto_();
+    return getTotalScore() > 0 || !!(timeInput && timeInput.value.trim()) || tryValue !== null || !!getTypedTry()
+      || hasPhoto_();
   }
 
   /**
@@ -2232,6 +2236,12 @@ const SynapseScoresheet = (() => {
       applyMetadata(buildDemoConfig_());
       setConfigLoadingState('', null);
       return true;
+    }
+
+    // A link cut short is stopped here, before a Config cached from the whole link is shown.
+    if (!SheetSubmit.isConfigured()) {
+      setConfigLoadingState('Could not load Config. ' + SheetSubmit.NOT_CONFIGURED, 'error');
+      return false;
     }
 
     const sheetId = getActiveSheetId();
@@ -2558,6 +2568,7 @@ const SynapseScoresheet = (() => {
       // One Track has no choice to make: it is picked and remembered like a manual pick.
       const onlyTrack = tracks.length === 1 ? String(tracks[0].track) : '';
       judgeSelect.value = onlyTrack || (optionExists(judgeSelect, currentVal) ? currentVal : '');
+      activeTrack = judgeSelect.value;
       if (onlyTrack) {
         try {
           localStorage.setItem(JUDGE_KEY, onlyTrack);
@@ -3290,23 +3301,24 @@ const SynapseScoresheet = (() => {
     // A device stays on one Track, so its pick survives a reload of this device.
     const judgeSelect = document.getElementById('judge-select');
     if (judgeSelect) {
-      let trackBefore = judgeSelect.value;
       judgeSelect.addEventListener('change', () => {
-        // Another Track has other teams, so the list below has to follow - and the team it
-        // lands on may be of another Category, whose table replaces a run in progress.
-        renderTeamOptions_();
-        if (!confirmLevelSwitch_(getSelectedTeam(), selectedTeamLevel_())) {
-          judgeSelect.value = trackBefore;
-          renderTeamOptions_();
+        // A Team ID belongs to one Track, so another Track is another team: a new run, asked
+        // first when this one has anything entered. Cancel leaves the Track and team as they were.
+        const nextTrack = judgeSelect.value;
+        if (!runLocked && runHasData_() && !window.confirm('Switching to ' + (nextTrack || 'no Track')
+          + ' leaves "' + getSelectedTeam() + '".\n\nIts scores, Time, Try and photo are cleared. Switch?')) {
+          judgeSelect.value = activeTrack;
           return;
         }
-        trackBefore = judgeSelect.value;
+        activeTrack = nextTrack;
         try {
-          localStorage.setItem(JUDGE_KEY, judgeSelect.value);
+          localStorage.setItem(JUDGE_KEY, nextTrack);
         } catch (e) {}
-        applyTeamLevel_(selectedTeamLevel_());
+        renderTeamOptions_();
         // A run frozen here belongs to the Track just left. Re-applies the locks on its way out.
+        resetRunState();
         unlockRun_();
+        applyTeamLevel_(selectedTeamLevel_());
         saveDraft();
       });
     }

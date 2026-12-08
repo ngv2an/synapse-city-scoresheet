@@ -43,6 +43,13 @@ function backend(google) {
 const LEVELS = ['Explorer', 'Creator', 'Innovator', 'Master'];
 const HEADER = ['TEAM ID', 'CATEGORY', 'STATE', 'CODE', 'SCHOOL', 'STU1', 'STU2', 'STU3'];
 
+/** The record's `teams`, as SETUP writes it: each Category's Team IDs, in list order. */
+function snapshot(teams) {
+  const out = {};
+  LEVELS.forEach((level) => { out[level] = teams.filter((t) => t[1] === level).map((t) => t[0]).join(' '); });
+  return out;
+}
+
 /** A contest as SETUP leaves it: the folder, its files, and the record on the Setup file. */
 function contest(google, teams, date) {
   const folder = google.folder('Contest').id;
@@ -52,7 +59,7 @@ function contest(google, teams, date) {
   LEVELS.forEach((level) => { categories[level] = google.addSheet(level, folder).getId(); });
   const photos = google.addItem('Photos', google.FOLDER, folder).id;
   const meta = { name: 'Test Cup', date, round1: '00:00:00', round2: '12:00:00', end: '23:59:59',
-    zone: 'Asia/Ho_Chi_Minh', teamListId: list.getId(), categories, photosId: photos };
+    zone: 'Asia/Ho_Chi_Minh', teamListId: list.getId(), categories, photosId: photos, teams: snapshot(teams) };
   setup.addDeveloperMetadata('contest', JSON.stringify(meta), 'DOCUMENT');
   return { folder, setupId: setup.getId(), setup, list, categories, photos, meta };
 }
@@ -111,29 +118,49 @@ assert.equal(be.get({}).error, 'Error: Missing scoresheet link.');
 assert.equal(be.get({ setupKey: 'wrong', setupId: c.setupId }).error, 'Error: Wrong setup key.');
 ok('link GET: Config without Setup fields or file IDs; another day, no link, a wrong setup key refused');
 
-// 4. The cache: an edit reaches tablets only when Setup reads afresh.
-google.tab(c.list.getId()).getRange(8, 1, 1, 2).setValues([['B3', 'Explorer']]);
+// 4. Teams come from the record SETUP wrote, never from the list itself; a new record reaches
+// tablets once Setup has read it afresh.
+const record = () => c.setup.getDeveloperMetadata()[0].setValue(JSON.stringify(c.meta));
+const listTab = google.tab(c.list.getId());
+listTab.getRange(8, 1, 1, 2).setValues([['B3', 'Explorer']]);
+assert.equal(be.get(SETUP).tracks[1].teams.length, 1, 'an edit to the list alone changes nothing');
+c.meta.teams.Explorer += ' B3';
+record();
 assert.equal(be.get({ link: token }).tracks[1].teams.length, 1, 'cached: B3 not yet');
 assert.equal(be.get(SETUP).tracks[1].teams.length, 2, 'Setup reads afresh');
 assert.equal(be.get({ link: token }).tracks[1].teams.length, 2, 'and replaces the cache');
-google.tab(c.list.getId()).getRange(8, 1, 1, 2).clearContent();
+listTab.getRange(8, 1, 1, 2).clearContent();
+c.meta.teams = snapshot(teams);
+record();
 be.get(SETUP);
-ok('cache: tablets see an edit once Setup has read the contest afresh');
+ok('teams: from the record only; tablets see a new record once Setup has read it afresh');
 
-// 5. A bad Team ID List is refused whole; the running contest keeps its cached copy.
-const listTab = google.tab(c.list.getId());
+// 5. A typo in the list during the contest breaks nothing, even once the cache has expired;
+// a record with a bad or missing team list (not written by SETUP) is refused whole.
 const bad = [['A0', 'Explorer'], ['B2', 'Explorer'], ['C1', 'Senior'], ['a1', 'Explorer']];
 bad.forEach((row, i) => listTab.getRange(8 + i, 1, 1, 2).setValues([row]));
-got = be.get(SETUP);
-assert.equal(got.ok, false);
-assert.ok(/row 8: TEAM ID "A0" is not one or two capital letters/.test(got.error), got.error);
-assert.ok(/row 9: TEAM ID "B2" is the same team as row 2/.test(got.error), got.error);
-assert.ok(/row 10: CATEGORY "Senior" is not/.test(got.error), got.error);
-assert.ok(/\+1 more/.test(got.error), got.error);
-assert.equal(be.get({ link: token }).ok, true, 'tablets keep the copy cached before');
-listTab.getRange(8, 1, 4, 2).clearContent();
+listTab.getRange(1, 1, 1, 2).setValues([['TEAM', 'CAT']]);
+delete google.cacheStore['contest:' + c.setupId];
+got = be.get({ link: token });
+assert.equal(got.ok, true, got.error);
+assert.deepStrictEqual(got.tracks.map((t) => t.teams.length), [3, 1, 1, 1]);
 assert.equal(be.get(SETUP).ok, true);
-ok('a Team ID List with an invalid ID, a duplicate (B2 = B02) or a bad Category is refused whole');
+listTab.getRange(8, 1, 4, 2).clearContent();
+listTab.getRange(1, 1, 1, 2).setValues([['TEAM ID', 'CATEGORY']]);
+for (const wrong of ['A1 A0', 'A1 A01', 'A1 a2']) {
+  c.meta.teams.Explorer = wrong;
+  record();
+  got = be.get(SETUP);
+  assert.ok(/Setup record has a bad team \("(A0|A01|a2)"\)/.test(got.error), got.error);
+}
+c.meta.teams = { Explorer: 'A1' };
+record();
+got = be.get(SETUP);
+assert.ok(/record is incomplete \(teams Creator, teams Innovator, teams Master\)/.test(got.error), got.error);
+c.meta.teams = snapshot(teams);
+record();
+assert.equal(be.get(SETUP).ok, true);
+ok('a typo in the Team ID List changes nothing, cache or not; a record with a bad or missing team list is refused');
 
 // 6. Submit: the team's Category decides the file; Judge holds the Track.
 const run = (extra) => Object.assign({ link: token, submissionId: 'run-' + Math.random(), deviceId: 'd1', judge: 'Track A',
@@ -204,18 +231,19 @@ assert.deepStrictEqual(google.books[c.categories.Explorer].tabs.map((t) => t.get
   ['Scores - Explorer', 'Ranking - Explorer', 'Result - Explorer']);
 ok('Ranking: Setup and the signed link rebuild one Category; Result reads STATE..STU3 from the Team ID List');
 
-// 10. A contest SETUP never recorded, a list the backend cannot open, ping.
+// 10. A contest SETUP never recorded, a list the backend cannot open (Result only), ping.
 const bare = google.addSheet('Contest Setup', google.folder('Other').id);
 assert.equal(be.get({ setupKey: 'setup-key-test', setupId: bare.getId() }).error, 'Error: ' + be.B.CONTEST_NOT_SET_UP);
 bare.addDeveloperMetadata('contest', '{"name":"x"}', 'DOCUMENT');
 assert.ok(/record is incomplete \(date, round1/.test(be.get({ setupKey: 'setup-key-test', setupId: bare.getId() }).error));
 google.deny('backend', c.list.getId());
-assert.ok(/cannot open the Team ID List/.test(be.get(SETUP).error));
+assert.equal(be.get(SETUP).ok, true, 'Config does not open the list');
+assert.ok(/cannot open the Team ID List/.test(be.get(q)), 'Result does');
 google.allow('backend', c.list.getId());
 const ping = be.get({ action: 'ping' });
 assert.equal(ping.ok, true);
 assert.equal(ping.version, 2);
-ok('refused: a Setup never set up, an incomplete record, a Team ID List the backend cannot open; ping');
+ok('refused: a Setup never set up, an incomplete record; a Team ID List the backend cannot open stops Result only; ping');
 
 // 11. The timezone must give the Competition Date the token's hours.
 c.meta.zone = 'Europe/London';

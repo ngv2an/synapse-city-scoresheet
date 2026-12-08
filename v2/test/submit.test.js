@@ -101,16 +101,16 @@ const run = (id, extra) => Object.assign({
 }, extra || {});
 
 async function main() {
-  await group('no endpoint in the link: not configured, nothing is sent', async () => {
+  await group('no endpoint or no key in the link: not configured, nothing is sent', async () => {
     for (const search of ['', '?link=TOKEN', '?endpoint=short&key=k', '?key=k-123&link=TOKEN',
+      '?endpoint=' + DEPLOYMENT + '&link=TOKEN', '?endpoint=' + DEPLOYMENT + '&key=&link=TOKEN',
       '?endpoint=https://evil.example/macros/s/' + DEPLOYMENT + '/exec&key=k']) {
       const t = load(search);
       assert.equal(t.S.isConfigured(), false, search);
-      assert.equal(t.S.ENDPOINT, '', search);
       const meta = await t.S.fetchMetadata('TOKEN');
       assert.equal(meta.ok, false);
-      await assert.rejects(t.S.uploadPhoto('TOKEN', 'data:image/jpeg;base64,AA', 'creator'), /without a backend/);
-      await assert.rejects(t.S.deliver(run('r0')), /without a backend/);
+      await assert.rejects(t.S.uploadPhoto('TOKEN', 'data:image/jpeg;base64,AA', 'creator'), /link is incomplete/);
+      await assert.rejects(t.S.deliver(run('r0')), /link is incomplete/);
       assert.equal(t.gets.length + t.posts.length, 0, search);
     }
   });

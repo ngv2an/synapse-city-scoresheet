@@ -9,11 +9,14 @@
 // the files it bound in the Contest Folder:
 //
 //   { name, date: 'dd/MM/yyyy', round1, round2, end: 'HH:mm:ss', zone,
-//     teamListId, categories: { Explorer: id, Creator: id, Innovator: id, Master: id }, photosId }
+//     teamListId, categories: { Explorer: id, Creator: id, Innovator: id, Master: id }, photosId,
+//     teams: { Explorer: 'A1 A02 B3', Creator: '...', Innovator: '...', Master: '...' } }
 //
-// The teams come from the Team ID List (its first tab: TEAM ID, CATEGORY, ...). A Team ID is
-// one or two capital letters and a number 1-99 (A1, B02, M12, AA1); the letters name its
-// Track ("Track A"), and its CATEGORY says which Category file its runs go to.
+// `teams` is the Team ID List as SETUP checked it: each Category's Team IDs, as the list writes
+// them. A Team ID is one or two capital letters and a number 1-99 (A1, B02, M12, AA1); the
+// letters name its Track ("Track A"), and its Category says which file its runs go to. Config
+// and Submit read only this copy, never the list itself, so an edit to the list - or a typo in
+// it - changes nothing until SETUP has checked it. Only Result reads the list, for the names.
 //
 // Read once and kept in the cache for an hour (CONTEST_CACHE_PREFIX + Setup ID): Config,
 // Submit, photos and Ranking all use that copy. Setup's own GET Config always reads afresh
@@ -62,7 +65,7 @@ function loadContest_(setupId, fresh) {
   return contest;
 }
 
-/** Reads the contest record and its Team ID List. Throws with a line for the organiser. */
+/** Reads the contest record. Throws with a line for the organiser. */
 function readContest_(setupId) {
   let ss;
   try {
@@ -95,6 +98,7 @@ function readContest_(setupId) {
     if (!id(meta.photosId)) problems.push('photosId');
     LEVEL_ORDER.forEach(function (level) {
       if (!meta.categories || !id(meta.categories[level])) problems.push(level);
+      if (!meta.teams || typeof meta.teams[level] !== 'string') problems.push('teams ' + level);
     });
   }
   if (problems.length) {
@@ -115,7 +119,7 @@ function readContest_(setupId) {
     teamListId: meta.teamListId,
     photosId: meta.photosId,
     categories: categories,
-    teams: readTeamList_(meta.teamListId)
+    teams: recordTeams_(meta.teams)
   };
 }
 
@@ -129,38 +133,23 @@ function teamListTab_(teamListId) {
 }
 
 /**
- * [[team, Category], ...] in list order, from the Team ID List. Any row that is not a valid
- * team refuses the whole list: Contest Setup reports the same problems before it records it.
+ * [[team, Category], ...], Category by Category, from the record's `teams`. SETUP wrote it from
+ * a list it had checked, so a bad entry means a record not written by SETUP: refused whole.
  */
-function readTeamList_(teamListId) {
-  const data = teamListTab_(teamListId).getDataRange().getValues();
-  const header = (data[0] || []).map(function (cell) { return cellText_(cell).toLowerCase(); });
-  const teamAt = header.indexOf('team id');
-  const categoryAt = header.indexOf('category');
-  if (teamAt === -1 || categoryAt === -1) {
-    throw new Error('The Team ID List has no TEAM ID or CATEGORY header in row 1. Fix it, then press SETUP.');
-  }
-
+function recordTeams_(snapshot) {
   const teams = [];
   const seen = {};
-  const errors = [];
-  for (let r = 1; r < data.length; r++) {
-    if (data[r].every(function (cell) { return cellText_(cell) === ''; })) continue;
-    const team = cellText_(data[r][teamAt]);
-    const level = levelTitle_(data[r][categoryAt]);
-    const key = teamIdKey_(team);
-    if (!key) errors.push('row ' + (r + 1) + ': TEAM ID "' + team + '" is not ' + TEAM_ID_RULE);
-    else if (seen[key]) errors.push('row ' + (r + 1) + ': TEAM ID "' + team + '" is the same team as row ' + seen[key]);
-    if (!level) errors.push('row ' + (r + 1) + ': CATEGORY "' + cellText_(data[r][categoryAt]) + '" is not '
-      + LEVEL_ORDER.join('/'));
-    if (!key || !level || seen[key]) continue;
-    seen[key] = r + 1;
-    teams.push([team, level]);
-  }
-  if (errors.length) {
-    throw new Error('The Team ID List has errors: ' + errors.slice(0, 3).join('; ')
-      + (errors.length > 3 ? ' (+' + (errors.length - 3) + ' more)' : '') + '. Fix it, then press SETUP.');
-  }
+  LEVEL_ORDER.forEach(function (level) {
+    snapshot[level].split(' ').filter(Boolean).forEach(function (team) {
+      const key = teamIdKey_(team);
+      if (!key || seen[key]) {
+        throw new Error('This contest\'s Setup record has a bad team ("' + team + '"). '
+          + 'Press SETUP in its Contest Setup file.');
+      }
+      seen[key] = true;
+      teams.push([team, level]);
+    });
+  });
   return teams;
 }
 
