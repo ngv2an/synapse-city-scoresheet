@@ -115,7 +115,7 @@ const SynapseScoresheet = (() => {
   const HISTORY_UNCONFIRMED_LABEL = 'Sent, no confirmation from server - check the Sheet';
   // Leanbot-Team#14: the server is busy and the run is waiting its turn on this tablet. In
   // English like every other line on this page; not an error, nothing for the judge to do.
-  const QUEUED_SENDING_LABEL = 'Queued, sending…';
+  const QUEUED_SENDING_LABEL = 'Queued, sending...';
   const MISSING_PHOTO_REASON = 'Missing photo';
   // Past this, a Resubmit asks the judge to check the Sheet first.
   const RESUBMIT_STALE_MS = 60 * 60 * 1000;
@@ -1194,9 +1194,9 @@ const SynapseScoresheet = (() => {
     if (info.error && info.error.kind === 'timeout') {
       const err = info.error;
       return 'No reply after ' + Math.round((err.timeoutMs || SheetSubmit.SUBMIT_TIMEOUT_MS) / 1000)
-        + 's — retrying ' + step + '…';
+        + 's - retrying ' + step + '...';
     }
-    return 'Retrying ' + step + '… ' + (info.error ? info.error.message : '');
+    return 'Retrying ' + step + '...' + (info.error ? info.error.message : '');
   }
 
   /**
@@ -1247,7 +1247,7 @@ const SynapseScoresheet = (() => {
     const sending = SheetSubmit.isInFlight(entry.submissionId);
     return '<div class="history-resubmit">'
       + '<button type="button" class="btn-resubmit" data-resubmit-id="' + escapeHtml(entry.id) + '"'
-      + (sending ? ' disabled' : '') + '>' + (sending ? 'Sending …' : 'Resubmit') + '</button>'
+      + (sending ? ' disabled' : '') + '>' + (sending ? 'Sending ...' : 'Resubmit') + '</button>'
       + noteHtml + '</div>';
   }
 
@@ -1318,7 +1318,7 @@ const SynapseScoresheet = (() => {
       }
     }
 
-    resubmitNotes[entryId] = { tone: 'info', text: 'Sending …' };
+    resubmitNotes[entryId] = { tone: 'info', text: 'Sending ...' };
     const outcome = await sendRun_(item, (info) => {
       resubmitNotes[entryId] = { tone: 'warn', text: retryNoticeText_(info) };
       refreshOpenHistory_();
@@ -2111,7 +2111,7 @@ const SynapseScoresheet = (() => {
    */
   const SUBMIT_BUTTON_STATES = {
     idle: ['Submit', ''],
-    sending: ['Submitting …', ' is-sending'],
+    sending: ['Submitting ...', ' is-sending'],
     done: ['Submitted', ' is-done'],
     queued: ['Saved Offline', ' is-queued'],
     // #14: the server is busy; this run waits its turn and is sent again by itself.
@@ -3150,7 +3150,7 @@ const SynapseScoresheet = (() => {
     if (waiting > 0) parts.push(waiting + ' run(s) waiting to send.');
     // Several reasons share this count - timeout, server error, missing photo - and each
     // record in History says which.
-    if (blocked > 0) parts.push(blocked + ' run(s) need Resubmit — see History.');
+    if (blocked > 0) parts.push(blocked + ' run(s) need Resubmit - see History.');
     if (!parts.length) return;
 
     setSubmitStatus(parts.join(' '), waiting > 0 || blocked > 0 ? 'warn' : 'ok');
@@ -3206,7 +3206,7 @@ const SynapseScoresheet = (() => {
     if (btnReloadConfig) {
       btnReloadConfig.addEventListener('click', async () => {
         btnReloadConfig.disabled = true;
-        btnReloadConfig.textContent = 'Loading…';
+        btnReloadConfig.textContent = 'Loading...';
 
         const loaded = await loadMetadata(true);
 

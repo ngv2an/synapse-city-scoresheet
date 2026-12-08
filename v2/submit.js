@@ -213,7 +213,7 @@ const SheetSubmit = (() => {
         });
       } catch (err) {
         if (timedOut) throw timeoutError();
-        throw sendError('transport', 'cannot reach server (offline, or page not served over http) — ' + err.message);
+        throw sendError('transport', 'cannot reach server (offline, or page not served over http) - ' + err.message);
       }
 
       if (!res.ok) {
@@ -226,7 +226,7 @@ const SheetSubmit = (() => {
         raw = await res.text();
       } catch (err) {
         if (timedOut) throw timeoutError();
-        throw sendError('transport', 'connection lost while reading the reply — ' + err.message);
+        throw sendError('transport', 'connection lost while reading the reply - ' + err.message);
       }
 
       let data;
@@ -234,7 +234,7 @@ const SheetSubmit = (() => {
         data = JSON.parse(raw);
       } catch (err) {
         if (isLostReply(res)) return { ok: true, unconfirmed: true };
-        throw sendError('not-json', 'reply was not JSON — ' + raw.slice(0, 60).replace(/\s+/g, ' '));
+        throw sendError('not-json', 'reply was not JSON - ' + raw.slice(0, 60).replace(/\s+/g, ' '));
       }
 
       if (!data.ok) throw sendError(data.busy ? 'busy' : 'server', data.error || 'unknown');
