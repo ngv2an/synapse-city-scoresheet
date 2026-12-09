@@ -136,15 +136,15 @@ assert.deepStrictEqual(got.tracks.map((t) => t.track), ['Track A', 'Track B', 'T
 ok('the link opens Config with Tracks A, B, AA');
 
 // 5. Edits: a bad list stops SETUP before the backend; the link shown stays.
-list.getRange(6, 1, 1, 2).setValues([['B1', 'Creator']]);
+list.getRange(6, 1, 1, 3).setValues([['B1', 'Creator', 'HN']]);
 w.S.runSetup();
 assert.ok(/row 6: TEAM ID "B1" is the same team as row 4/.test(status(s.tab, 11)), status(s.tab, 11));
 assert.ok(/SETUP made no new link .* still the one for /.test(status(s.tab, 19)), status(s.tab, 19));
 assert.equal(String(s.tab.getRange(20, 2).getValue()), link);
-list.getRange(6, 1, 1, 2).setValues([['a7', 'Creator']]);
+list.getRange(6, 1, 1, 3).setValues([['a7', 'Creator', 'HN']]);
 w.S.runSetup();
 assert.ok(/TEAM ID "a7" must be one or two capital letters/.test(status(s.tab, 11)));
-list.getRange(6, 1, 1, 2).setValues([['C5', 'Creator']]);
+list.getRange(6, 1, 1, 3).setValues([['C5', 'Creator', 'HN']]);
 w.S.runSetup();
 assert.ok(/^SETUP successful/.test(summary(s.tab)), summary(s.tab));
 got = JSON.parse(w.B.doGet({ parameter: { link: token } }).text);
@@ -231,5 +231,52 @@ ok('a backend that cannot open the Team ID List: SETUP not complete, with the sh
   assert.equal(big.tab.getRange(20, 2).getValue(), '', 'no link');
 }
 ok('a team list too long for the record is refused in words, nothing recorded');
+
+// 11. A row of TEAM ID and CATEGORY alone is a slot, not a team: skipped unchecked, said in Status.
+{
+  const ws = world();
+  const f = ws.google.folder('Slots').id;
+  const st = copyTemplate(ws, f);
+  ws.google.items[f].access = { FILL_BACKEND_ACCOUNT: 'EDIT' };
+  ws.S.runSetup();
+  const slotList = ws.google.tab(named(ws.google, f, 'Team ID List')[0].id);
+  const blank = ['', '', '', '', '', ''];
+  const rows = TEAMS.concat([
+    ['C1', 'Explorer'].concat(blank),   // a slot: Track C never appears
+    ['A1', 'Creator'].concat(blank),    // a slot with A1's ID: not a duplicate
+    ['zz9', 'Senior'].concat(blank),    // a slot is not checked
+    ['D4', ''].concat(blank)            // a TEAM ID alone
+  ]);
+  rows.forEach((row, i) => slotList.getRange(2 + i, 1, 1, 8).setValues([row]));
+  ws.S.runSetup();
+  assert.ok(/^SETUP successful/.test(summary(st.tab)), summary(st.tab) + ' | ' + status(st.tab, 11));
+  assert.ok(/Ready: 4 teams in 3 Tracks; the backend read it\. 4 rows have only TEAM ID and CATEGORY: not counted as teams\./
+    .test(status(st.tab, 11)), status(st.tab, 11));
+  const rec = JSON.parse(st.setup.getDeveloperMetadata()[0].getValue());
+  assert.deepStrictEqual(rec.teams, { Explorer: 'A1 B01', Creator: 'A2', Innovator: '', Master: 'AA3' });
+
+  // Details on a row make it a team, checked like any other.
+  slotList.getRange(7, 3).setValue('HN');
+  ws.S.runSetup();
+  assert.ok(/row 7: TEAM ID "A1" is the same team as row 2/.test(status(st.tab, 11)), status(st.tab, 11));
+  slotList.getRange(7, 1, 1, 3).setValues([['A5', 'Creator', 'HN']]);
+  ws.S.runSetup();
+  assert.ok(/^SETUP successful/.test(summary(st.tab)), summary(st.tab));
+  assert.deepStrictEqual(JSON.parse(st.setup.getDeveloperMetadata()[0].getValue()).teams.Creator, 'A2 A5');
+
+  // Slots alone are no teams at all.
+  const wz = world();
+  const fz = wz.google.folder('Only slots').id;
+  const sz = copyTemplate(wz, fz);
+  wz.google.items[fz].access = { FILL_BACKEND_ACCOUNT: 'EDIT' };
+  wz.S.runSetup();
+  const onlySlots = wz.google.tab(named(wz.google, fz, 'Team ID List')[0].id);
+  onlySlots.getRange(2, 1, 2, 2).setValues([['A1', 'Explorer'], ['A2', 'Creator']]);
+  wz.S.runSetup();
+  assert.ok(/No teams under the header\. 2 rows have only TEAM ID and CATEGORY: not counted as teams\. A team needs at least one of STATE, CODE, SCHOOL, STU1, STU2, STU3\./
+    .test(status(sz.tab, 11)), status(sz.tab, 11));
+  assert.equal(sz.setup.getDeveloperMetadata().length, 0, 'nothing recorded');
+}
+ok('a row of TEAM ID and CATEGORY alone is skipped and counted in Status; details make it a team; slots alone are no teams');
 
 console.log(passed + ' groups passed');

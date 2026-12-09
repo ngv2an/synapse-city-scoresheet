@@ -10,6 +10,9 @@ deployment and its own Contest Setup template, and it reads nothing from v1.
   (`A1`, `B02`, `M12`, `AA1`). `B2` and `B02` are the same team. The letters give the Track
   (`Track A`). Each team's CATEGORY in the Team ID List picks the score table and the file its
   runs go to. One Track may mix Categories. There are no judges to set up.
+- **A row is a team only with details.** At least one of STATE, CODE, SCHOOL or STU1..STU3 must
+  be filled in. A row with only TEAM ID and CATEGORY is a slot kept for a team not yet
+  registered. SETUP skips it without checking it, and Status says how many rows it skipped.
 - **One scoring link per day** for every Track and Category, shown in the Setup file (B20).
   The tablet picks a Track, then a team.
 

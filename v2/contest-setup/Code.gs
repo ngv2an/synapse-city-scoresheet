@@ -118,8 +118,9 @@ const FOLDER_NOTE = 'The folder this Setup file is in. To start a contest, make 
 const FILE_NOTE = 'Set by SETUP: the file it found or created in the Contest Folder, bound to this Setup. '
   + 'Editing this cell changes nothing.';
 const TEAM_LIST_NOTE = 'The teams of the contest, one row each: ' + TEAM_LIST_HEADERS.join(', ') + '. TEAM ID is '
-  + TEAM_ID_RULE + '; its letters are its Track. CATEGORY is Explorer, Creator, Innovator or Master. An edit '
-  + 'reaches the scoresheet only when SETUP is pressed.';
+  + TEAM_ID_RULE + '; its letters are its Track. CATEGORY is Explorer, Creator, Innovator or Master. A row is a '
+  + 'team only with at least one of ' + TEAM_LIST_HEADERS.slice(2).join(', ') + ' filled in; a row of TEAM ID and '
+  + 'CATEGORY alone is skipped. An edit reaches the scoresheet only when SETUP is pressed.';
 const DATE_NOTE = 'The day being scored, dd/MM/yyyy. SETUP makes that day\'s one scoring link, shown below '
   + 'the file table; it works on this day only. For a contest of several days, change it each morning, '
   + 'press SETUP and hand out the new link.';
@@ -340,7 +341,8 @@ function runSetup() {
         contest, recorded);
     }
     setStatus_(sheet, TEAM_LIST_ROW, 'Ready: ' + teamList.total + ' teams in ' + got.tracks.length
-      + (got.tracks.length === 1 ? ' Track' : ' Tracks') + '; the backend read it.' + teamList.note, teamList.note ? 'warn' : 'ok');
+      + (got.tracks.length === 1 ? ' Track' : ' Tracks') + '; the backend read it.' + teamList.slotText + teamList.note,
+    teamList.note ? 'warn' : 'ok');
 
     // 6. Each Category with teams: Rehearsal, its photo, Ranking and Result.
     let ready = 0;
@@ -714,9 +716,16 @@ function checkTeamList_(sheet, id) {
   const errors = [];
   const reformatted = {};
   let total = 0;
+  let slots = 0;
   for (let r = 1; r < data.length; r++) {
     const line = r + 1;
     if (data[r].every(function (cell) { return cell === ''; })) continue;
+    // A team has something besides its TEAM ID and CATEGORY. A row of those two alone is a
+    // slot kept for a team not yet registered: not a team, and not checked.
+    if (data[r].slice(2, TEAM_LIST_HEADERS.length).every(function (cell) { return cell === ''; })) {
+      slots += 1;
+      continue;
+    }
     const team = data[r][0];
     const category = data[r][1];
     const disguised = [0, 1].filter(function (c) { return shown[r][c].trim() !== data[r][c]; });
@@ -749,15 +758,18 @@ function checkTeamList_(sheet, id) {
   if (errors.length) {
     return fail(errors.slice(0, 3).join('; ') + (errors.length > 3 ? ' (+' + (errors.length - 3) + ' more)' : '') + '.');
   }
-  if (!total) return fail('No teams under the header.');
+  const slotText = slots ? ' ' + slots + (slots === 1 ? ' row has' : ' rows have') + ' only TEAM ID and CATEGORY: '
+    + 'not counted as ' + (slots === 1 ? 'a team' : 'teams') + '.' : '';
+  if (!total) return fail('No teams under the header.' + slotText + ' A team needs at least one of '
+    + TEAM_LIST_HEADERS.slice(2).join(', ') + '.');
   const changed = Object.keys(reformatted);
   const note = changed.length ? ' Column ' + changed.join(', ') + ' has cells that display differently from their '
     + 'values; Result shows the values.' : '';
-  setStatus_(sheet, TEAM_LIST_ROW, 'Format OK: ' + total + ' teams. Waiting for the backend…', 'info');
+  setStatus_(sheet, TEAM_LIST_ROW, 'Format OK: ' + total + ' teams.' + slotText + ' Waiting for the backend…', 'info');
   // The record's copy of the list (CONTEST_METADATA): each Category's Team IDs, as written.
   const teams = {};
   LEVELS.forEach(function (level) { teams[level] = byLevel[level].join(' '); });
-  return { counts: counts, total: total, note: note, teams: teams };
+  return { counts: counts, total: total, note: note, slotText: slotText, teams: teams };
 }
 
 /** '' when row 1 is exactly TEAM_LIST_HEADERS from column A (any case); otherwise what is wrong. */
