@@ -11,8 +11,9 @@ deployment and its own Contest Setup template, and it reads nothing from v1.
   (`Track A`). Each team's CATEGORY in the Team ID List picks the score table and the file its
   runs go to. One Track may mix Categories. There are no judges to set up.
 - **A row is a team only with details.** At least one of STATE, CODE, SCHOOL or STU1..STU3 must
-  be filled in. A row with only TEAM ID and CATEGORY is a slot kept for a team not yet
-  registered. SETUP skips it without checking it, and Status says how many rows it skipped.
+  be filled in. A row without any of them is a slot kept for a team not yet registered,
+  whatever its TEAM ID and CATEGORY. SETUP skips it without checking it, Status says how many
+  rows it skipped, and Result ignores it when it reads the team details.
 - **One scoring link per day** for every Track and Category, shown in the Setup file (B20).
   The tablet picks a Track, then a team.
 

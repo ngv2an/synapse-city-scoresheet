@@ -229,7 +229,16 @@ const resultRows = result.getRange(H + 1, 1, 2, 9).getValues().map((r) => r.slic
 assert.deepStrictEqual(resultRows[0], ['A1', 'Explorer', 'HN', '007', 'School A', 'An', 'Anh', '']);
 assert.deepStrictEqual(google.books[c.categories.Explorer].tabs.map((t) => t.getName()).slice(0, 3),
   ['Scores - Explorer', 'Ranking - Explorer', 'Result - Explorer']);
-ok('Ranking: Setup and the signed link rebuild one Category; Result reads STATE..STU3 from the Team ID List');
+// A slot row (TEAM ID and CATEGORY alone) above the team's own row does not blank its details.
+const B02_ROW = listTab.getRange(2, 1, 1, 8).getValues()[0];
+listTab.getRange(8, 1, 1, 8).setValues([B02_ROW]);
+listTab.getRange(2, 1, 1, 8).setValues([['A1', 'Explorer', '', '', '', '', '', '']]);
+assert.ok(/Ranking updated/.test(be.get(q)));
+const withSlot = result.getRange(H + 1, 1, 2, 9).getValues().map((r) => r.slice(1, 9)).sort();
+assert.deepStrictEqual(withSlot[0], ['A1', 'Explorer', 'HN', '007', 'School A', 'An', 'Anh', '']);
+listTab.getRange(2, 1, 1, 8).setValues([B02_ROW]);
+listTab.getRange(8, 1, 1, 8).clearContent();
+ok('Ranking: Setup and the signed link rebuild one Category; Result reads STATE..STU3 from the Team ID List, a slot row above a team ignored');
 
 // 10. A contest SETUP never recorded, a list the backend cannot open (Result only), ping.
 const bare = google.addSheet('Contest Setup', google.folder('Other').id);

@@ -397,6 +397,12 @@ function readTeamData_(sheet, levelTitle) {
   for (let r = 1; r < data.length; r++) {
     const key = teamKey_(data[r][teamAt]);
     if (!key) continue;
+    const details = wanted.map(function (at) {
+      return at === -1 ? '' : cellText_(data[r][at]);
+    });
+    // A row with no details is a slot, not a team (Contest Setup skips it the same way): it
+    // must not blank the details of the team's own row further down.
+    if (details.every(function (value) { return value === ''; })) continue;
 
     const mine = categoryAt === -1 || !level
       || cellText_(data[r][categoryAt]).toUpperCase() === level;
@@ -404,11 +410,7 @@ function readTeamData_(sheet, levelTitle) {
 
     // First row for an ID wins within its half. A duplicate under one category is a fault
     // on that tab, and picking the later one over the earlier would not make it less so.
-    if (!into[key]) {
-      into[key] = wanted.map(function (at) {
-        return at === -1 ? '' : cellText_(data[r][at]);
-      });
-    }
+    if (!into[key]) into[key] = details;
   }
 
   Object.keys(other).forEach(function (key) {

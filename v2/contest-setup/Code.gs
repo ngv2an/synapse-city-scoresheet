@@ -119,8 +119,8 @@ const FILE_NOTE = 'Set by SETUP: the file it found or created in the Contest Fol
   + 'Editing this cell changes nothing.';
 const TEAM_LIST_NOTE = 'The teams of the contest, one row each: ' + TEAM_LIST_HEADERS.join(', ') + '. TEAM ID is '
   + TEAM_ID_RULE + '; its letters are its Track. CATEGORY is Explorer, Creator, Innovator or Master. A row is a '
-  + 'team only with at least one of ' + TEAM_LIST_HEADERS.slice(2).join(', ') + ' filled in; a row of TEAM ID and '
-  + 'CATEGORY alone is skipped. An edit reaches the scoresheet only when SETUP is pressed.';
+  + 'team only with at least one of ' + TEAM_LIST_HEADERS.slice(2).join(', ') + ' filled in; a row without any of them is '
+  + 'skipped, whatever its TEAM ID and CATEGORY. An edit reaches the scoresheet only when SETUP is pressed.';
 const DATE_NOTE = 'The day being scored, dd/MM/yyyy. SETUP makes that day\'s one scoring link, shown below '
   + 'the file table; it works on this day only. For a contest of several days, change it each morning, '
   + 'press SETUP and hand out the new link.';
@@ -758,7 +758,7 @@ function checkTeamList_(sheet, id) {
   if (errors.length) {
     return fail(errors.slice(0, 3).join('; ') + (errors.length > 3 ? ' (+' + (errors.length - 3) + ' more)' : '') + '.');
   }
-  const slotText = slots ? ' ' + slots + (slots === 1 ? ' row has' : ' rows have') + ' only TEAM ID and CATEGORY: '
+  const slotText = slots ? ' ' + slots + (slots === 1 ? ' row has' : ' rows have') + ' no STATE, CODE, SCHOOL or STU: '
     + 'not counted as ' + (slots === 1 ? 'a team' : 'teams') + '.' : '';
   if (!total) return fail('No teams under the header.' + slotText + ' A team needs at least one of '
     + TEAM_LIST_HEADERS.slice(2).join(', ') + '.');

@@ -250,7 +250,7 @@ ok('a team list too long for the record is refused in words, nothing recorded');
   rows.forEach((row, i) => slotList.getRange(2 + i, 1, 1, 8).setValues([row]));
   ws.S.runSetup();
   assert.ok(/^SETUP successful/.test(summary(st.tab)), summary(st.tab) + ' | ' + status(st.tab, 11));
-  assert.ok(/Ready: 4 teams in 3 Tracks; the backend read it\. 4 rows have only TEAM ID and CATEGORY: not counted as teams\./
+  assert.ok(/Ready: 4 teams in 3 Tracks; the backend read it\. 4 rows have no STATE, CODE, SCHOOL or STU: not counted as teams\./
     .test(status(st.tab, 11)), status(st.tab, 11));
   const rec = JSON.parse(st.setup.getDeveloperMetadata()[0].getValue());
   assert.deepStrictEqual(rec.teams, { Explorer: 'A1 B01', Creator: 'A2', Innovator: '', Master: 'AA3' });
@@ -273,7 +273,7 @@ ok('a team list too long for the record is refused in words, nothing recorded');
   const onlySlots = wz.google.tab(named(wz.google, fz, 'Team ID List')[0].id);
   onlySlots.getRange(2, 1, 2, 2).setValues([['A1', 'Explorer'], ['A2', 'Creator']]);
   wz.S.runSetup();
-  assert.ok(/No teams under the header\. 2 rows have only TEAM ID and CATEGORY: not counted as teams\. A team needs at least one of STATE, CODE, SCHOOL, STU1, STU2, STU3\./
+  assert.ok(/No teams under the header\. 2 rows have no STATE, CODE, SCHOOL or STU: not counted as teams\. A team needs at least one of STATE, CODE, SCHOOL, STU1, STU2, STU3\./
     .test(status(sz.tab, 11)), status(sz.tab, 11));
   assert.equal(sz.setup.getDeveloperMetadata().length, 0, 'nothing recorded');
 }
